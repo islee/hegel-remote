@@ -7,7 +7,7 @@
 // Context: development only. `--renderer [port]` adds a FakeRenderer (UPnP, default port 38400) whose volume mode
 //   (`--volume-mode`) moves the amp's volume; its AirPlay `/info` is on the renderer's own port because 7000 is the
 //   Mac's own AirPlay receiver. Every EventLog entry is printed as `log: <entry>`.
-//    `--advertise` registers a `_raop._tcp` service on the LAN, so other AirPlay
+//   `--advertise` registers a `_raop._tcp` service on the LAN, so other AirPlay
 //   pickers on the network will list a bogus "H590" while it runs; it is off by default for that reason.
 // Dependencies: HegelFakeAmp, Network.
 import Foundation

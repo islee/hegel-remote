@@ -52,6 +52,7 @@ public final class FakeRenderer: @unchecked Sendable {
     private var flags: Int
     private var hook: (@Sendable (Request) -> Void)?
     private var clock: Task<Void, Never>?
+    private var playGeneration = 0
 
     private init(amp: FakeAmp?, events: EventLog, options: Options) {
         self.amp = amp
@@ -209,6 +210,10 @@ public final class FakeRenderer: @unchecked Sendable {
     private func apply(_ call: Request, kind: String, ampMove: inout Bool) -> Outcome {
         func arg(_ name: String) -> String { call.arguments.first { $0.name == name }?.value ?? "" }
         let hasURI = !uri.isEmpty
+        if let required = Self.requiredArguments[call.action],
+           !required.allSatisfy({ name in call.arguments.contains { $0.name == name } }) {
+            return .fault(402)
+        }
         switch (kind, call.action) {
         case ("AVTransport", "SetAVTransportURI"):
             uri = arg("CurrentURI")
@@ -222,8 +227,12 @@ public final class FakeRenderer: @unchecked Sendable {
             guard hasURI else { return .fault(701) }
             if options.playingDelay > 0 {
                 setState("TRANSITIONING")
+                playGeneration += 1
+                let generation = playGeneration
                 DispatchQueue.global().asyncAfter(deadline: .now() + options.playingDelay) { [weak self] in
-                    self?.locked { if self?.transport == "TRANSITIONING" { self?.setState("PLAYING") } }
+                    self?.locked {
+                        if self?.transport == "TRANSITIONING", self?.playGeneration == generation { self?.setState("PLAYING") }
+                    }
                 }
             } else {
                 setState("PLAYING")
@@ -272,6 +281,22 @@ public final class FakeRenderer: @unchecked Sendable {
             return .fault(401)
         }
     }
+
+    /// Arguments each served action must carry, by name (a real renderer answers 402 when one is missing). An action
+    /// absent here either takes none or is not served (it answers 401).
+    private static let requiredArguments: [String: [String]] = [
+        "SetAVTransportURI": ["InstanceID", "CurrentURI", "CurrentURIMetaData"],
+        "Play": ["InstanceID", "Speed"],
+        "Pause": ["InstanceID"],
+        "Stop": ["InstanceID"],
+        "GetTransportInfo": ["InstanceID"],
+        "GetMediaInfo": ["InstanceID"],
+        "GetPositionInfo": ["InstanceID"],
+        "GetCurrentTransportActions": ["InstanceID"],
+        "GetVolume": ["InstanceID", "Channel"],
+        "SetVolume": ["InstanceID", "Channel", "DesiredVolume"],
+        "GetMute": ["InstanceID", "Channel"],
+    ]
 
     private static func hms(_ seconds: Double) -> String {
         let total = Int(seconds)

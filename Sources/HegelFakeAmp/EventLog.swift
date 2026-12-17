@@ -4,7 +4,8 @@
 //   renderer received Play, then the amp's volume changed, then the renderer replied"). Both fakes append to one shared
 //   log. Entry order is the order the fakes changed state, across both devices: each fake appends inside the step that
 //   changes its state.
-// Context: development only; thread-safe (NSLock). Text formats are the contract that WS3b, WS4, WS6a and WS7 assert on:
+// Context: development only; thread-safe (NSLock). Text formats are the contract that later renderer-driver, volume-guard
+//   and queue tests assert on:
 //   - amp `received`: the packet without CR (`-v.?`), every processed packet; packets dropped by
 //     `dropsBackToBackPackets` are not logged.
 //   - amp `sent`: each reply line without CR (`-v.33`, `-e.1`), right after its `received` entry; for a front-panel or

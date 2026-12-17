@@ -38,6 +38,17 @@ import Testing
             return ((response as! HTTPURLResponse).statusCode, String(decoding: data, as: UTF8.self))
         }
 
+        func raw(_ kind: String, soapAction: String?, body: String) async throws -> (status: Int, body: String) {
+            let service = try #require(try await reader.description().service(kind))
+            var request = URLRequest(url: service.controlURL)
+            request.httpMethod = "POST"
+            if let soapAction { request.setValue(soapAction, forHTTPHeaderField: "SOAPACTION") }
+            request.setValue("text/xml; charset=\"utf-8\"", forHTTPHeaderField: "Content-Type")
+            request.httpBody = Data(body.utf8)
+            let (data, response) = try await URLSession(configuration: .ephemeral).data(for: request)
+            return ((response as! HTTPURLResponse).statusCode, String(decoding: data, as: UTF8.self))
+        }
+
         func setVolume(_ n: Int) async throws {
             _ = try await post("RenderingControl", "SetVolume", [("InstanceID", "0"), ("Channel", "Master"), ("DesiredVolume", String(n))])
         }
@@ -252,6 +263,91 @@ import Testing
         }
         #expect(rig.renderer.transportState == "NO_MEDIA_PRESENT")
         #expect(rig.renderer.upnpVolume == 20)
+    }
+
+    private func envelope(_ action: String, type: String = "urn:schemas-upnp-org:service:RenderingControl:1") -> String {
+        "<?xml version=\"1.0\"?><s:Envelope xmlns:s=\"http://schemas.xmlsoap.org/soap/envelope/\"><s:Body>"
+            + "<u:\(action) xmlns:u=\"\(type)\"><InstanceID>0</InstanceID><Channel>Master</Channel></u:\(action)></s:Body></s:Envelope>"
+    }
+
+    private func expectFault(_ rig: Rig, _ result: (status: Int, body: String), code: Int, line: String) {
+        #expect(result.status == 500, "\(line)")
+        #expect(result.body.contains("<errorCode>\(code)</errorCode>"), "\(line)")
+        #expect(rig.events.index(.renderer, .sent, line) != nil, "\(line)")
+    }
+
+    @Test func setVolumeRejectsBadValues() async throws {
+        let rig = try await makeRig()
+        defer { rig.stop() }
+        for bad in ["abc", "1.5", "", "101", "-1"] {
+            let result = try await rig.post("RenderingControl", "SetVolume",
+                                            [("InstanceID", "0"), ("Channel", "Master"), ("DesiredVolume", bad)])
+            expectFault(rig, result, code: 402, line: "SetVolume fault 402")
+        }
+        #expect(rig.renderer.upnpVolume == 20)
+        #expect(rig.events.index(.renderer, .changed, prefix: "volume") == nil)
+    }
+
+    @Test func missingSoapActionHeader() async throws {
+        let rig = try await makeRig()
+        defer { rig.stop() }
+        let result = try await rig.raw("RenderingControl", soapAction: nil, body: envelope("GetVolume"))
+        expectFault(rig, result, code: 401, line: "- fault 401")
+        #expect(rig.events.index(.renderer, .received, prefix: "GetVolume") == nil)
+    }
+
+    @Test func soapActionServiceTypeMustMatchControlPath() async throws {
+        let rig = try await makeRig()
+        defer { rig.stop() }
+        let result = try await rig.raw("RenderingControl",
+                                       soapAction: "\"urn:schemas-upnp-org:service:AVTransport:1#GetVolume\"",
+                                       body: envelope("GetVolume"))
+        expectFault(rig, result, code: 401, line: "GetVolume fault 401")
+        #expect(rig.events.index(.renderer, .received, prefix: "GetVolume") == nil)
+    }
+
+    @Test func malformedBodyAndWrongActionElement() async throws {
+        let rig = try await makeRig()
+        defer { rig.stop() }
+        let header = "\"urn:schemas-upnp-org:service:RenderingControl:1#GetVolume\""
+        let malformed = try await rig.raw("RenderingControl", soapAction: header, body: "<s:Envelope><s:Body><u:GetVolume>")
+        expectFault(rig, malformed, code: 401, line: "GetVolume fault 401")
+        let wrong = try await rig.raw("RenderingControl", soapAction: header, body: envelope("GetMute"))
+        expectFault(rig, wrong, code: 401, line: "GetVolume fault 401")
+        #expect(rig.events.entries.filter { $0.text == "GetVolume fault 401" }.count == 2)
+        #expect(rig.events.index(.renderer, .received, prefix: "GetVolume") == nil)
+    }
+
+    @Test func missingRequiredArguments() async throws {
+        let rig = try await makeRig()
+        defer { rig.stop() }
+        let cases: [(String, String, [(String, String)])] = [
+            ("AVTransport", "Play", [("InstanceID", "0")]),
+            ("AVTransport", "SetAVTransportURI", [("InstanceID", "0"), ("CurrentURI", "http://127.0.0.1:9/a.flac")]),
+            ("AVTransport", "GetTransportInfo", []),
+            ("RenderingControl", "GetVolume", [("InstanceID", "0")]),
+            ("RenderingControl", "SetVolume", [("InstanceID", "0"), ("DesiredVolume", "30")]),
+            ("RenderingControl", "GetMute", [("InstanceID", "0")]),
+        ]
+        for (kind, action, args) in cases {
+            let result = try await rig.post(kind, action, args)
+            expectFault(rig, result, code: 402, line: "\(action) fault 402")
+        }
+        #expect(rig.renderer.currentURI == "")
+        #expect(rig.renderer.transportState == "NO_MEDIA_PRESENT")
+        #expect(rig.renderer.upnpVolume == 20)
+    }
+
+    @Test func secondPlayDuringTransitionDoesNotFlipEarly() async throws {
+        let rig = try await makeRig { $0.playingDelay = 1.5 }
+        defer { rig.stop() }
+        try await rig.setURI()
+        _ = try await rig.play()
+        try await Task.sleep(for: .milliseconds(900))
+        _ = try await rig.play()
+        try await Task.sleep(for: .milliseconds(900))
+        #expect(rig.renderer.transportState == "TRANSITIONING")
+        #expect(await eventually(.seconds(3)) { rig.renderer.transportState == "PLAYING" })
     }
 
     @Test func failingAction() async throws {
