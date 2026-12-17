@@ -1,0 +1,4 @@
+# Minimum swift-testing test counts, checked by scripts/verify.sh. A PR that adds tests raises these in the same
+# diff; lowering one needs the reviewer's explicit agreement in the PR. Format: <name> <count>.
+swift-test 105
+xcodebuild-mac 75

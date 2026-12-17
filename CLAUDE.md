@@ -12,6 +12,7 @@ what each can read and do), `Sources/README.md` (package targets, gotchas).
 ## Commands
 
 ```sh
+bash scripts/verify.sh                        # the full oracle (merge gate): build w/o warnings, tests + count floor, both apps, iOS test bundle; ~5 min cold
 swift test                                   # all package tests (HegelKit + HegelRemoteCore), swift-testing
 swift test --filter WheelDetentTests         # one suite or test (regex over names)
 swift run fakeamp                            # H590 emulator on 127.0.0.1:50001 for running the apps
@@ -29,6 +30,7 @@ No linter is configured. The compiler is the check: Swift 6 language mode with c
 Xcode targets treat warnings as errors (`project.yml`), so an `xcodebuild` build must stay warning-free.
 
 Testing rules:
+- A PR that adds tests raises `scripts/test-floor` in the same diff.
 - Never point a test or a development run at the real amplifier. Tests start their own `FakeAmp` (and
   `FakeHTTPServer` for HTTP drivers) on loopback.
 - The Core tests run three ways from the same files: `swift test`, the non-hosted `HegelRemoteMacTests` bundle and
