@@ -116,7 +116,7 @@ Run the `HegelRemoteMac` scheme in Xcode, or build and copy `hegel-remote.app` f
 every change like the real amp). In the iOS simulator or the Mac app enter `127.0.0.1` in *Or enter the address*.
 `--advertise` adds a Bonjour record so discovery finds it from this Mac (it also shows a bogus "H590" in every
 AirPlay picker on the LAN while running, so it is off by default). `--port <n>` changes the port; the app accepts
-`host:port`.
+`host:port`. `--renderer` adds a UPnP renderer on `127.0.0.1:38400` (`--volume-mode` picks how it moves the amp's volume); `hegelctl upnp status --url http://127.0.0.1:38400/description.xml --airplay-info http://127.0.0.1:38400/info` reads it.
 
 Screenshots in `Docs/screenshots/` are made with `Docs/screenshots/make.sh` against `fakeamp`.
 

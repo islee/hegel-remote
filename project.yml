@@ -143,6 +143,8 @@ targets:
         product: HegelClient
       - package: HegelKit
         product: HegelProtocol
+      - package: HegelKit
+        product: HegelStreamer
     settings:
       base:
         GENERATE_INFOPLIST_FILE: YES
@@ -165,6 +167,8 @@ targets:
         product: HegelClient
       - package: HegelKit
         product: HegelProtocol
+      - package: HegelKit
+        product: HegelStreamer
     settings:
       base:
         GENERATE_INFOPLIST_FILE: YES

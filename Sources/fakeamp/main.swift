@@ -4,15 +4,22 @@
 //   including broadcasting every state change to all connected clients. Enter 127.0.0.1 in the app's manual
 //   setup (the iOS simulator shares the Mac's loopback interface), or pass `--advertise` so Bonjour discovery
 //   finds it as "FAKEAMP@H590".
-// Context: development only. `--advertise` registers a `_raop._tcp` service on the LAN, so other AirPlay
+// Context: development only. `--renderer [port]` adds a FakeRenderer (UPnP, default port 38400) whose volume mode
+//   (`--volume-mode`) moves the amp's volume; its AirPlay `/info` is on the renderer's own port because 7000 is the
+//   Mac's own AirPlay receiver. Every EventLog entry is printed as `log: <entry>`.
+//   `--advertise` registers a `_raop._tcp` service on the LAN, so other AirPlay
 //   pickers on the network will list a bogus "H590" while it runs; it is off by default for that reason.
 // Dependencies: HegelFakeAmp, Network.
 import Foundation
 import HegelFakeAmp
 import Network
 
+setvbuf(stdout, nil, _IOLBF, 0)
 var port: UInt16 = 50001
 var advertise = false
+var rendererPort: UInt16?
+var volumeMode = FakeRenderer.VolumeMode.followsAtPlay
+var startsOnSetURI = false
 var args = CommandLine.arguments.dropFirst()
 while let arg = args.popFirst() {
     switch arg {
@@ -21,8 +28,18 @@ while let arg = args.popFirst() {
         port = p
     case "--advertise":
         advertise = true
+    case "--renderer":
+        rendererPort = args.first.flatMap { UInt16($0) } ?? 38400
+        if args.first.flatMap({ UInt16($0) }) != nil { args.removeFirst() }
+    case "--volume-mode":
+        guard let next = args.popFirst(), let mode = FakeRenderer.VolumeMode(rawValue: next) else {
+            fail("--volume-mode needs one of \(FakeRenderer.VolumeMode.allCases.map(\.rawValue).joined(separator: "|"))")
+        }
+        volumeMode = mode
+    case "--starts-on-set-uri":
+        startsOnSetURI = true
     case "-h", "--help":
-        print("usage: fakeamp [--port <n>] [--advertise]")
+        print("usage: fakeamp [--port <n>] [--advertise] [--renderer [port]] [--volume-mode <inert|followsAtPlay|followsAtSet|followsAtInputSelect>] [--starts-on-set-uri]")
         exit(0)
     default:
         fail("unknown argument \(arg)")
@@ -56,9 +73,28 @@ if advertise {
     print("advertising _raop._tcp \"FAKEAMP@H590\" (other AirPlay pickers on this LAN will see it)")
 }
 
+var renderer: FakeRenderer?
+if let rendererPort {
+    var options = FakeRenderer.Options()
+    options.volumeMode = volumeMode
+    options.startsOnSetURI = startsOnSetURI
+    options.realtimeClock = true
+    do {
+        let started = try await FakeRenderer.start(port: rendererPort, amp: amp, options: options)
+        renderer = started
+        print("renderer: \(started.descriptionURL.absoluteString) (volume mode \(volumeMode.rawValue)); AirPlay info: \(started.airPlayInfoURL.absoluteString)")
+    } catch {
+        fail("cannot start the renderer on 127.0.0.1:\(rendererPort): \(error)")
+    }
+}
+
 var lastSnapshot = amp.snapshot
+var printedEntries = 0
 while true {
     try await Task.sleep(for: .milliseconds(200))
+    let entries = amp.events.entries
+    for entry in entries.dropFirst(printedEntries) { print("log: \(entry.line)") }
+    printedEntries = entries.count
     let snap = amp.snapshot
     if snap != lastSnapshot {
         print("state: power=\(snap.power ? 1 : 0) input=\(snap.input) volume=\(snap.volume) mute=\(snap.mute ? 1 : 0) clients=\(amp.clientCount)")

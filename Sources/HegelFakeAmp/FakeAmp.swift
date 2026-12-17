@@ -6,7 +6,9 @@
 // Mirrors the behaviour verified on a real H590: several simultaneous clients, every state reply broadcast
 // to ALL clients, replies to one read concatenated into one write, `-e.1` for anything malformed (including a
 // packet preceded by LF), still answers while powered off. The `r` timer is stored and echoed, never enforced
-// (the echo format for a set is an assumption). All state is touched only on `queue`.
+// (the echo format for a set is an assumption). All state is touched only on `queue`. Every processed packet, reply and
+// state change is appended to `events` (an `EventLog`, shared with `FakeRenderer`); packet observers run on the serial
+// `callbacks` queue, never on `queue`, so an observer may call back into FakeAmp.
 import Foundation
 import Network
 
@@ -21,8 +23,13 @@ public final class FakeAmp: @unchecked Sendable {
     private var clients: [ObjectIdentifier: (conn: NWConnection, buffer: [UInt8])] = [:]
     private var snap = Snapshot()
     private var log: [String] = []
+    private let callbacks = DispatchQueue(label: "FakeAmp.callbacks")
+    private var packetObserver: (@Sendable (String) -> Void)?
+    public let events: EventLog
     public private(set) var port: UInt16 = 0
     private var _picky = false
+
+    private init(events: EventLog) { self.events = events }
 
     /// Emulates the real amp's measured quirk: of the packets arriving in one read, only the first is processed.
     public var dropsBackToBackPackets: Bool {
@@ -31,8 +38,8 @@ public final class FakeAmp: @unchecked Sendable {
     }
 
     /// Starts listening on 127.0.0.1. `port` 0 (the default, for tests) picks an ephemeral port; `fakeamp` uses 50001.
-    public static func start(port requestedPort: UInt16 = 0) async throws -> FakeAmp {
-        let amp = FakeAmp()
+    public static func start(port requestedPort: UInt16 = 0, events: EventLog = EventLog()) async throws -> FakeAmp {
+        let amp = FakeAmp(events: events)
         let params = NWParameters.tcp
         params.requiredLocalEndpoint = .hostPort(
             host: "127.0.0.1", port: NWEndpoint.Port(rawValue: requestedPort) ?? .any)
@@ -82,22 +89,42 @@ public final class FakeAmp: @unchecked Sendable {
     public func frontPanel(volume: Int) {
         queue.sync {
             snap.volume = volume
-            broadcast("-v.\(volume)\r")
+            announce("frontPanel", "-v.\(volume)")
         }
     }
 
     public func frontPanel(input: Int) {
         queue.sync {
             snap.input = input
-            broadcast("-i.\(input)\r")
+            announce("frontPanel", "-i.\(input)")
         }
     }
 
     public func frontPanel(power: Bool) {
         queue.sync {
             snap.power = power
-            broadcast("-p.\(power ? 1 : 0)\r")
+            announce("frontPanel", "-p.\(power ? 1 : 0)")
         }
+    }
+
+    public func frontPanel(mute: Bool) {
+        queue.sync {
+            snap.mute = mute
+            announce("frontPanel", "-m.\(mute ? 1 : 0)")
+        }
+    }
+
+    /// The streamer (the renderer inside the amp) moved the volume: clamp to 0...100, set, log and broadcast.
+    public func streamerSetVolume(_ volume: Int) {
+        queue.sync {
+            snap.volume = min(100, max(0, volume))
+            announce("streamer", "-v.\(snap.volume)")
+        }
+    }
+
+    /// Observes every packet the amp processed successfully, on a serial queue other than the amp's own.
+    public func setPacketObserver(_ observer: (@Sendable (String) -> Void)?) {
+        queue.sync { packetObserver = observer }
     }
 
     /// Lines received so far, oldest first; cleared by `clearLog()`.
@@ -139,11 +166,29 @@ public final class FakeAmp: @unchecked Sendable {
             if _picky && processed >= 1 { continue }
             processed += 1
             log.append(text)
-            if let reply = apply(text) { broadcastOut += reply } else { errorOut += "-e.1\r" }
+            events.append(.amp, .received, text)
+            if let reply = apply(text) {
+                broadcastOut += reply
+                for line in reply.split(separator: "\r") { events.append(.amp, .sent, String(line)) }
+                if let observer = packetObserver {
+                    // CRITICAL: observers run on callbacks, never on queue: an observer that calls back into FakeAmp would deadlock.
+                    callbacks.async { observer(text) }
+                }
+            } else {
+                errorOut += "-e.1\r"
+                events.append(.amp, .sent, "-e.1")
+            }
         }
         clients[id] = entry
         if !broadcastOut.isEmpty { broadcast(broadcastOut) }
         if !errorOut.isEmpty { conn.send(content: Data(errorOut.utf8), completion: .idempotent) }
+    }
+
+    /// Logs a change and its broadcast line, then broadcasts; callers hold `queue`.
+    private func announce(_ origin: String, _ line: String) {
+        events.append(.amp, .changed, "\(origin) \(line)")
+        events.append(.amp, .sent, line)
+        broadcast(line + "\r")
     }
 
     private func broadcast(_ text: String) {
