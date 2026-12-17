@@ -118,7 +118,7 @@ unavailable the readout uses the system monospaced font.
 - `swift test`: HegelKit (incl. the `FakeAmp` emulator with the back-to-back-drop quirk) plus
   `HegelRemoteCoreTests`: controller, intent path and custom buttons against `FakeAmp` on loopback
   (real sockets, real pacing); Plexamp driver and HTTP actions against `FakeHTTPServer`; skins, catalog, wheel
-  math, readout and settings are pure. Current counts: the floors in `scripts/test-floor`, enforced by
+  math, readout and settings are pure. Minimum counts: `scripts/test-floor`, enforced by
   `scripts/verify.sh`.
 - `xcodebuild test -scheme HegelRemoteMac -destination 'platform=macOS'` and
   `xcodebuild test -scheme HegelRemote -destination 'platform=iOS Simulator,...'` run the same Core tests as
