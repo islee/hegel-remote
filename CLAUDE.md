@@ -16,6 +16,7 @@ bash scripts/verify.sh                        # the full check before a merge: w
 swift test                                   # all package tests (HegelKit + HegelRemoteCore), swift-testing
 swift test --filter WheelDetentTests         # one suite or test (regex over names)
 swift run fakeamp                            # H590 emulator on 127.0.0.1:50001 for running the apps
+swift run fakeamp --renderer                 # + a UPnP renderer on 127.0.0.1:38400 (FakeRenderer; /info on the same port)
 swift run hegelctl --host <ip> --no-keepalive status   # a read-only check against a real amp (TCP 50001)
 swift run hegelctl upnp status --host <ip>   # a second read-only check: the renderer's UPnP and AirPlay state (HTTP GET and read-only SOAP)
 swift run hegelctl upnp browse --url <description url> [objectID]   # one page of a DLNA media server (read-only Browse)
@@ -35,7 +36,7 @@ Xcode targets treat warnings as errors (`project.yml`), so an `xcodebuild` build
 Testing rules:
 - A PR that adds tests raises `scripts/test-floor` in the same diff.
 - Never point a test or a development run at the real amplifier. Tests start their own `FakeAmp` (and
-  `FakeHTTPServer` for HTTP drivers) on loopback.
+  `FakeHTTPServer` for HTTP drivers, `FakeRenderer` for UPnP) on loopback.
 - The Core tests run three ways from the same files: `swift test`, the non-hosted `HegelRemoteMacTests` bundle and
   the non-hosted iOS `HegelRemoteTests` bundle. The iOS simulator test runner hangs under Xcode 26.6 on the
   development Mac (any project); use `swift test` or the Mac destination.
