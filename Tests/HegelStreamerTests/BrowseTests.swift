@@ -147,6 +147,25 @@ import Testing
         #expect(!body.contains("&amp;amp;"))
     }
 
+    @Test func nestingDepthIsCapped() {
+        func nested(_ depth: Int) -> Data {
+            Data((String(repeating: "<a>", count: depth) + String(repeating: "</a>", count: depth)).utf8)
+        }
+        #expect(XMLNode.parse(nested(XMLNode.maxDepth)) != nil)
+        #expect(XMLNode.parse(nested(XMLNode.maxDepth + 1)) == nil)
+    }
+
+    @Test func hostileNestingDoesNotCrashBrowse() async throws {
+        let depth = 50_000
+        let deepResult = String(repeating: "&lt;a&gt;", count: depth) + String(repeating: "&lt;/a&gt;", count: depth)
+        let page = try await Self.reader(Self.stub(Self.response(
+            "<Result>\(deepResult)</Result><NumberReturned>0</NumberReturned><TotalMatches>0</TotalMatches>"
+        ))).browseChildren(of: "0")
+        #expect(page.objects.isEmpty)
+        let deepBody = Data((String(repeating: "<a>", count: depth) + String(repeating: "</a>", count: depth)).utf8)
+        await #expect(throws: (any Error).self) { try await Self.reader(Self.stub(deepBody)).browseChildren(of: "0") }
+    }
+
     @Test func malformedCounts() async throws {
         func run(_ inner: String) async throws -> BrowseResult {
             try await Self.reader(Self.stub(Self.response(inner))).browseChildren(of: "0")

@@ -235,7 +235,8 @@ func runUPnPStatus(descriptionURL: URL, airplayURL: URL?, asJSON: Bool, raw: Boo
 }
 
 /// Prints one page of a media server's folder (one Browse, no tree walk); exits 1 on a failure.
-/// Omits every `res` URL, album art URI and parentID from the output: they are the server's, and can carry tokens.
+/// Omits every `res` URL and album art URI from the output: they are the server's, and can carry tokens. Text output
+/// also omits parentID; `--json` includes it (an object id, not a URL).
 func runUPnPBrowse(descriptionURL: URL, objectID: String, start: Int, count: Int, asJSON: Bool, raw: Bool) async {
     let reader = MediaServerReader(descriptionURL: descriptionURL, trace: rawTrace(raw))
     let page: BrowseResult

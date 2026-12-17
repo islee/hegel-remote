@@ -113,24 +113,34 @@ final class XMLNode {
         children.flatMap { ($0.name == local ? [$0] : []) + $0.descendants(local) }
     }
 
-    /// The root element, or nil when the data is not well-formed XML.
+    /// Deepest element nesting accepted; real UPnP and DIDL-Lite documents stay under 10 levels. A deeper document is
+    /// rejected so a hostile device cannot exhaust the stack in the recursive walks below.
+    static let maxDepth = 64
+
+    /// The root element, or nil when the data is not well-formed XML or nests deeper than `maxDepth`.
     static func parse(_ data: Data) -> XMLNode? {
         let parser = XMLParser(data: data)
         parser.shouldProcessNamespaces = false
         parser.shouldResolveExternalEntities = false
         let builder = TreeBuilder()
         parser.delegate = builder
-        guard parser.parse() else { return nil }
+        guard parser.parse(), !builder.tooDeep else { return nil }
         return builder.root
     }
 }
 
 private final class TreeBuilder: NSObject, XMLParserDelegate {
     var root: XMLNode?
+    var tooDeep = false
     private var stack: [XMLNode] = []
 
     func parser(_ parser: XMLParser, didStartElement elementName: String, namespaceURI: String?,
                 qualifiedName qName: String?, attributes attributeDict: [String: String]) {
+        guard stack.count < XMLNode.maxDepth else {
+            tooDeep = true
+            parser.abortParsing()
+            return
+        }
         let node = XMLNode(qualifiedName: elementName, attributes: attributeDict)
         stack.last?.children.append(node)
         if root == nil { root = node }
