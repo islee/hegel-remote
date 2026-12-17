@@ -16,7 +16,9 @@ bash scripts/verify.sh                        # the full check before a merge: w
 swift test                                   # all package tests (HegelKit + HegelRemoteCore), swift-testing
 swift test --filter WheelDetentTests         # one suite or test (regex over names)
 swift run fakeamp                            # H590 emulator on 127.0.0.1:50001 for running the apps
-swift run hegelctl --host <ip> --no-keepalive status   # the only read-only check against a real amp
+swift run hegelctl --host <ip> --no-keepalive status   # a read-only check against a real amp (TCP 50001)
+swift run hegelctl upnp status --host <ip>   # a second read-only check: the renderer's UPnP and AirPlay state (HTTP GET and read-only SOAP)
+bash scripts/streamer-gates.sh                # static G-RO gate: HegelStreamer sends no UPnP write; verify.sh runs it
 
 xcodegen generate                            # project.yml -> HegelRemote.xcodeproj (generated, not tracked)
 xcodebuild -scheme HegelRemote    -destination 'generic/platform=iOS Simulator' build CODE_SIGNING_ALLOWED=NO
@@ -43,7 +45,8 @@ Testing rules:
 Two layers in one repo:
 - **Swift package `HegelKit`** (`Package.swift`, `Sources/`, `Tests/`): `HegelProtocol` (stdlib/Foundation only,
   must keep building on Linux for a future web app), `HegelClient` (`actor AmpClient`, Network.framework),
-  `HegelDiscovery`, `hegelctl`, dev-only `HegelFakeAmp` / `fakeamp`, and `HegelRemoteCore`, the apps' logic layer.
+  `HegelDiscovery`, `HegelStreamer` (read-only UPnP/DIDL/AirPlay renderer client, used by `hegelctl upnp status`),
+  `hegelctl`, dev-only `HegelFakeAmp` / `fakeamp`, and `HegelRemoteCore`, the apps' logic layer.
   Apple-only targets are declared only on non-Linux hosts.
 - **SwiftUI apps** (`App/`, built from `project.yml`): one source tree for both targets, platform differences as
   `#if os(...)`. `Views/` and `Intents/` are thin over Core.
