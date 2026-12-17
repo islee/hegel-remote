@@ -6,7 +6,7 @@ SwiftUI remote (iOS 17+ / macOS 14+) for Hegel amplifiers over IP control (TCP 5
 Public repository: nothing private goes in it. Unofficial: never use Hegel artwork, logos, wordmark or typeface.
 
 Read first: `README.md` (build, signing, fakeamp), `Docs/architecture.md` (layers, data tables, what the amp cannot
-do), `Docs/protocol.md` (wire protocol and live findings), `Sources/README.md` (package targets, gotchas).
+do), `Docs/protocol.md` (wire protocol and live findings), `Docs/capabilities.md` (every input and control channel, what each can read and do), `Sources/README.md` (package targets, gotchas).
 
 ## Commands
 

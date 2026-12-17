@@ -52,7 +52,8 @@ change its Dock image. iOS shows a system alert on every alternate-icon change.
 **Trademark note.** The model badges draw the model name as plain descriptive text in our own 5x7 dot-matrix font.
 They never use Hegel's wordmark, logo or typeface, and the app stays "unofficial" (see the notice at the top).
 
-Design and layering: `Docs/architecture.md`. Wire protocol and live findings: `Docs/protocol.md`.
+Design and layering: `Docs/architecture.md`. Wire protocol and live findings: `Docs/protocol.md`. What the amp can
+and cannot do over each channel (AirPlay, UPnP, Spotify Connect, IP control): `Docs/capabilities.md`.
 
 ## Build
 
