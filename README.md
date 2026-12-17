@@ -123,6 +123,7 @@ Screenshots in `Docs/screenshots/` are made with `Docs/screenshots/make.sh` agai
 Never point tests at a real amplifier: `swift test` and the app tests start their own `FakeAmp` on loopback.
 `hegelctl --host <ip> --no-keepalive status` is a read-only check against a live amp; `hegelctl upnp status --host <ip>`
 is the second (the renderer's UPnP and AirPlay state, no write).
+`hegelctl upnp browse --url <description url>` lists one page of a DLNA media server (read only).
 
 ## Project layout
 ```

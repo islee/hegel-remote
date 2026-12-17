@@ -57,6 +57,7 @@ public enum StreamerError: Error, Equatable, Sendable {
     case notADevice
     case missingService(String)
     case malformed(String)
+    case wrongDeviceType(String)
     case bodyTooLarge
 }
 
@@ -68,6 +69,7 @@ enum ReadAction: String, Sendable {
     case getVolume = "GetVolume"
     case getMute = "GetMute"
     case getProtocolInfo = "GetProtocolInfo"
+    case browse = "Browse"
 }
 
 extension ReadAction {
@@ -76,6 +78,7 @@ extension ReadAction {
         case .getTransportInfo, .getMediaInfo, .getPositionInfo, .getCurrentTransportActions: "AVTransport"
         case .getVolume, .getMute: "RenderingControl"
         case .getProtocolInfo: "ConnectionManager"
+        case .browse: "ContentDirectory"
         }
     }
 }
