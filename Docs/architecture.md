@@ -115,10 +115,11 @@ both platforms, so there are no `UIAppFonts` / `ATSApplicationFontsPath` keys to
 unavailable the readout uses the system monospaced font.
 
 ## Testing
-- `swift test`: HegelKit (30 tests, incl. the `FakeAmp` emulator with the back-to-back-drop quirk) plus
-  `HegelRemoteCoreTests` (59 tests): controller, intent path and custom buttons against `FakeAmp` on loopback
+- `swift test`: HegelKit (incl. the `FakeAmp` emulator with the back-to-back-drop quirk) plus
+  `HegelRemoteCoreTests`: controller, intent path and custom buttons against `FakeAmp` on loopback
   (real sockets, real pacing); Plexamp driver and HTTP actions against `FakeHTTPServer`; skins, catalog, wheel
-  math, readout and settings are pure.
+  math, readout and settings are pure. Minimum counts: `scripts/test-floor`, enforced by
+  `scripts/verify.sh`.
 - `xcodebuild test -scheme HegelRemoteMac -destination 'platform=macOS'` and
   `xcodebuild test -scheme HegelRemote -destination 'platform=iOS Simulator,...'` run the same Core tests as
   **non-hosted** bundles (no app launch involved). On the development Mac the simulator's xctest runner hangs
