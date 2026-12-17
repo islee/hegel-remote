@@ -109,13 +109,7 @@ public actor RendererReader {
 
     public func description() async throws -> DeviceDescription {
         if let cached { return cached }
-        var request = URLRequest(url: descriptionURL)
-        request.httpMethod = "GET"
-        let (rawBody, response) = try await http.perform(request)
-        let body = try capped(rawBody)
-        trace?("description", body)
-        guard response.statusCode == 200 else { throw StreamerError.httpStatus(response.statusCode) }
-        let parsed = try DeviceDescription.parse(body, fetchedFrom: descriptionURL)
+        let parsed = try await DeviceDescription.fetch(descriptionURL, http: http, trace: trace)
         cached = parsed
         return parsed
     }

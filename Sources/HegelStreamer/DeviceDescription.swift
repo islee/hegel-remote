@@ -5,8 +5,11 @@
 //   Service types are matched by `urn:schemas-upnp-org:service:<Name>:` prefix so any version is accepted, and only
 //   when well formed (SOAP.isValidServiceType). A service whose control or event URL is not http on the host and port
 //   the description was fetched from (URLBase included) is dropped, so a description cannot aim a request elsewhere.
-// Dependencies: Foundation, SOAP.swift (XMLNode).
+// Dependencies: Foundation, SOAP.swift (XMLNode), StreamerHTTP.swift.
 import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
 
 public struct ServiceEndpoint: Sendable, Equatable {
     public let serviceType: String
@@ -44,6 +47,17 @@ public struct DeviceDescription: Sendable, Equatable {
         return DeviceDescription(
             deviceType: device.childText("deviceType") ?? "", friendlyName: device.childText("friendlyName") ?? "",
             manufacturer: device.childText("manufacturer"), modelName: device.childText("modelName"), services: services)
+    }
+
+    /// The trace sees the capped body before the status check, as SOAPClient does.
+    static func fetch(_ url: URL, http: any StreamerHTTP, trace: (@Sendable (String, Data) -> Void)?) async throws -> DeviceDescription {
+        var request = URLRequest(url: url)
+        request.httpMethod = "GET"
+        let (rawBody, response) = try await http.perform(request)
+        let body = try capped(rawBody)
+        trace?("description", body)
+        guard response.statusCode == 200 else { throw StreamerError.httpStatus(response.statusCode) }
+        return try parse(body, fetchedFrom: url)
     }
 
     public func service(_ kind: String) -> ServiceEndpoint? {

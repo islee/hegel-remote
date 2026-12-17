@@ -22,6 +22,8 @@ usage: hegelctl [--host <ip>] [--port 50001] [--json] [--no-keepalive] <command>
   discover [seconds]        find amps on the LAN (no --host needed)
   upnp status (--host <ip> | --url <description url>) [--airplay-info <url>] [--json] [--raw]
                             what the renderer is playing; reads only, sends no UPnP write
+  upnp browse --url <media server description url> [objectID] [--start n] [--count 1-100] [--json] [--raw]
+                            one page of a DLNA server's folders and tracks (objectID default 0); reads only
 
 --no-keepalive skips the -r.3 reset-timer packet the client normally sends on connect and every 2 minutes.
 --raw writes the bodies to stderr (stdout stays clean for --json) and may print library titles and stream URLs with tokens: sanitise before committing any of it.
@@ -121,6 +123,8 @@ var keepalive = true
 var descriptionURLArg: String?
 var airplayInfoArg: String?
 var rawBodies = false
+var startArg = 0
+var countArg = 50
 var rest: [String] = []
 while !args.isEmpty {
     let a = args.removeFirst()
@@ -134,6 +138,12 @@ while !args.isEmpty {
     case "--url": descriptionURLArg = args.isEmpty ? nil : args.removeFirst()
     case "--airplay-info": airplayInfoArg = args.isEmpty ? nil : args.removeFirst()
     case "--raw": rawBodies = true
+    case "--start":
+        guard !args.isEmpty, let n = Int(args.removeFirst()), n >= 0 else { fail("--start needs an integer >= 0\n" + usage, code: 2) }
+        startArg = n
+    case "--count":
+        guard !args.isEmpty, let n = Int(args.removeFirst()), (1...100).contains(n) else { fail("--count needs 1-100\n" + usage, code: 2) }
+        countArg = n
     case "-h", "--help": print(usage); exit(0)
     default: rest.append(a)
     }
@@ -174,16 +184,18 @@ func clock(_ seconds: Double?) -> String {
     return "\(total / 60):" + String(format: "%02d", total % 60)
 }
 
+/// Writes each response body to stderr under its name when `--raw` is set, else nil.
+func rawTrace(_ raw: Bool) -> (@Sendable (String, Data) -> Void)? {
+    guard raw else { return nil }
+    return { name, body in
+        let text = "--- \(name) ---\n" + printable(String(decoding: body, as: UTF8.self), keepLayout: true) + "\n"
+        FileHandle.standardError.write(Data(text.utf8))
+    }
+}
+
 /// Prints one status line (or JSON) from the renderer's read-only actions; exits 1 on a renderer failure.
 func runUPnPStatus(descriptionURL: URL, airplayURL: URL?, asJSON: Bool, raw: Bool) async {
-    var trace: (@Sendable (String, Data) -> Void)?
-    if raw {
-        trace = { name, body in
-            let text = "--- \(name) ---\n" + printable(String(decoding: body, as: UTF8.self), keepLayout: true) + "\n"
-            FileHandle.standardError.write(Data(text.utf8))
-        }
-    }
-    let reader = RendererReader(descriptionURL: descriptionURL, trace: trace)
+    let reader = RendererReader(descriptionURL: descriptionURL, trace: rawTrace(raw))
     let transport: TransportInfo, media: MediaInfo, position: PositionInfo
     do {
         transport = try await reader.transportInfo()
@@ -222,6 +234,40 @@ func runUPnPStatus(descriptionURL: URL, airplayURL: URL?, asJSON: Bool, raw: Boo
     }
 }
 
+/// Prints one page of a media server's folder (one Browse, no tree walk); exits 1 on a failure.
+/// Omits every `res` URL, album art URI and parentID from the output: they are the server's, and can carry tokens.
+func runUPnPBrowse(descriptionURL: URL, objectID: String, start: Int, count: Int, asJSON: Bool, raw: Bool) async {
+    let reader = MediaServerReader(descriptionURL: descriptionURL, trace: rawTrace(raw))
+    let page: BrowseResult
+    do {
+        page = try await reader.browseChildren(of: objectID, start: start, count: count)
+    } catch {
+        let reason = (error as? StreamerError).map { "\($0)" } ?? error.localizedDescription
+        fail("upnp browse failed: \(reason)")
+    }
+    func format(_ o: DIDLObject) -> String? { o.resources.first.map { FormatLine.make($0) } }
+    if asJSON {
+        func v(_ x: Any?) -> Any { x ?? NSNull() }
+        let objects: [[String: Any]] = page.objects.map { o in
+            ["id": o.id, "parentID": o.parentID, "container": o.isContainer, "class": o.upnpClass, "title": v(o.title),
+             "artist": v(o.artist), "childCount": v(o.childCount), "format": v(format(o))]
+        }
+        print(json(["start": start, "numberReturned": page.numberReturned, "totalMatches": page.totalMatches,
+                    "updateID": v(page.updateID), "objects": objects]))
+    } else {
+        for o in page.objects {
+            var fields = [o.isContainer ? "C" : "I", printable(o.id), printable(o.title ?? "-")]
+            if o.isContainer {
+                if let n = o.childCount { fields.append("children=\(n)") }
+            } else if let f = format(o) {
+                fields.append(printable(f))
+            }
+            print(fields.joined(separator: "  "))
+        }
+        print("\(page.numberReturned) of \(page.totalMatches) from \(start)")
+    }
+}
+
 // MARK: Run
 
 if verb == "discover" {
@@ -240,15 +286,27 @@ if verb == "discover" {
     exit(0)
 }
 
+func parsedURL(_ string: String?, missing: String) -> URL {
+    guard let string, let url = URL(string: string), url.host != nil else { fail(missing + "\n" + usage, code: 2) }
+    return url
+}
+
 if verb == "upnp" {
-    guard operands.first == "status" else { fail(usage, code: 2) }
-    let descriptionString = descriptionURLArg ?? host.map { "http://\($0):38400/description.xml" }
-    guard let descriptionString, let descriptionURL = URL(string: descriptionString), descriptionURL.host != nil else {
-        fail("upnp status needs --host or --url\n" + usage, code: 2)
+    switch operands.first {
+    case "status":
+        let descriptionString = descriptionURLArg ?? host.map { "http://\($0):38400/description.xml" }
+        let descriptionURL = parsedURL(descriptionString, missing: "upnp status needs --host or --url")
+        let airplayString = airplayInfoArg ?? host.map { "http://\($0):7000/info" }
+        await runUPnPStatus(descriptionURL: descriptionURL, airplayURL: airplayString.flatMap { URL(string: $0) },
+                            asJSON: asJSON, raw: rawBodies)
+    case "browse":
+        guard operands.count <= 2 else { fail(usage, code: 2) }
+        let descriptionURL = parsedURL(descriptionURLArg, missing: "upnp browse needs --url")
+        await runUPnPBrowse(descriptionURL: descriptionURL, objectID: operands.count > 1 ? operands[1] : "0",
+                            start: startArg, count: countArg, asJSON: asJSON, raw: rawBodies)
+    default:
+        fail(usage, code: 2)
     }
-    let airplayString = airplayInfoArg ?? host.map { "http://\($0):7000/info" }
-    await runUPnPStatus(descriptionURL: descriptionURL, airplayURL: airplayString.flatMap { URL(string: $0) },
-                        asJSON: asJSON, raw: rawBodies)
     exit(0)
 }
 
