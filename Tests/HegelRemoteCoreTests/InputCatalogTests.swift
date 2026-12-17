@@ -5,7 +5,7 @@ import Testing
 
 @Suite struct InputCatalogTests {
     let settings: [InputSetting] = [
-        InputSetting(number: 1, name: "Pontus", isEnabled: true, playbackTarget: .plexamp(host: "192.168.0.187")),
+        InputSetting(number: 1, name: "Pontus", isEnabled: true, playback: .target(.plexamp(host: "192.0.2.187"))),
         InputSetting(number: 2, isEnabled: false),
         InputSetting(number: 7, name: "  ", isEnabled: true),
     ]
@@ -20,7 +20,7 @@ import Testing
     @Test func renameHideAndTargetAreApplied() {
         let items = InputCatalog.items(model: .h590, settings: settings)
         #expect(items[0].name == "Pontus" && items[0].defaultName == "XLR 1" && items[0].isRenamed)
-        #expect(items[0].playbackTarget == .plexamp(host: "192.168.0.187", port: 32500))
+        #expect(items[0].playbackTarget == .plexamp(host: "192.0.2.187", port: 32500))
         #expect(items[1].isEnabled == false)
         // A blank custom name keeps the default.
         #expect(items[6].name == "Coaxial" && !items[6].isRenamed)
@@ -78,7 +78,7 @@ import Testing
 
 @Suite struct AmpAddressTests {
     @Test func parsesHostAndOptionalPort() {
-        #expect(AmpAddress.parse("192.168.0.10") == AmpAddress(host: "192.168.0.10"))
+        #expect(AmpAddress.parse("192.0.2.10") == AmpAddress(host: "192.0.2.10"))
         #expect(AmpAddress.parse(" 127.0.0.1:50002 ") == AmpAddress(host: "127.0.0.1", port: 50002))
         #expect(AmpAddress.parse("amp.local")?.host == "amp.local")
         #expect(AmpAddress.parse("") == nil)
@@ -93,5 +93,108 @@ import Testing
         #expect(AmpAddress(host: "h", port: 50002).displayHost == "h:50002")
         #expect(AmpAddress(host: "h", modelID: "h390").model == .h390)
         #expect(AmpAddress(host: "h", modelID: "bogus").model == .h590)
+    }
+}
+
+/// Test-local mirror of e6903b2's stored shapes (synthesized Codable), standing for a build before the playback choice.
+private struct OldInputSetting: Codable, Equatable {
+    var number: Int
+    var name: String?
+    var isEnabled: Bool
+    var playbackTarget: OldTarget?
+}
+
+private enum OldTarget: Codable, Equatable {
+    case plexamp(host: String, port: Int)
+    case macMediaKeys
+}
+
+@Suite struct PlaybackChoiceStorageTests {
+    static let plexamp = PlaybackTarget.plexamp(host: "192.0.2.187", port: 32500)
+
+    @Test func legacyRecordsDecodeAsChoices() throws {
+        let old = [
+            OldInputSetting(number: 1, name: "Pontus", isEnabled: true, playbackTarget: .plexamp(host: "192.0.2.187", port: 32500)),
+            OldInputSetting(number: 11, name: nil, isEnabled: true, playbackTarget: .macMediaKeys),
+            OldInputSetting(number: 3, name: nil, isEnabled: true, playbackTarget: nil),
+        ]
+        let decoded = try JSONDecoder().decode([InputSetting].self, from: JSONEncoder().encode(old))
+        #expect(decoded.map(\.playback) == [.target(Self.plexamp), .target(.macMediaKeys), .automatic])
+        let literal = Data(#"[{"number":4,"isEnabled":true,"playbackTarget":null}]"#.utf8)
+        #expect(try JSONDecoder().decode([InputSetting].self, from: literal).map(\.playback) == [.automatic])
+    }
+
+    @Test func choicesRoundTrip() throws {
+        let choices: [PlaybackChoice] = [.automatic, .noTarget, .target(Self.plexamp), .target(.macMediaKeys)]
+        for choice in choices {
+            let data = try JSONEncoder().encode(InputSetting(number: 5, playback: choice))
+            #expect(try JSONDecoder().decode(InputSetting.self, from: data).playback == choice)
+        }
+        #expect(PlaybackChoice.noTarget != PlaybackChoice.automatic)
+    }
+
+    @Test func olderBuildReadsNewRecords() throws {
+        let settings = [
+            InputSetting(number: 1, name: "Pontus", playback: .target(Self.plexamp)),
+            InputSetting(number: 2, isEnabled: false),
+            InputSetting(number: 11, playback: .target(.macMediaKeys)),
+            InputSetting(number: 12, name: "Streamer", playback: .noTarget),
+        ]
+        let old = try JSONDecoder().decode([OldInputSetting].self, from: JSONEncoder().encode(settings))
+        #expect(old.count == 4)
+        #expect(old.map(\.name) == ["Pontus", nil, nil, "Streamer"])
+        #expect(old.map(\.isEnabled) == [true, false, true, true])
+        #expect(old[0].playbackTarget == .plexamp(host: "192.0.2.187", port: 32500))
+        #expect(old[2].playbackTarget == .macMediaKeys)
+        #expect(old[1].playbackTarget == nil && old[3].playbackTarget == nil)
+    }
+
+    @Test func unknownChoiceKeepsTheInput() throws {
+        let json = #"""
+        [{"number":12,"name":"Streamer","isEnabled":false,"playback":{"choice":"target","target":{"ampStreamer":{"descriptionURL":"http://192.0.2.10:38400/description.xml"}}}},
+         {"number":5,"isEnabled":true,"playback":{"choice":"later"}}]
+        """#
+        let decoded = try JSONDecoder().decode([InputSetting].self, from: Data(json.utf8))
+        #expect(decoded.map(\.number) == [12, 5])
+        #expect(decoded[0].name == "Streamer" && decoded[0].isEnabled == false && decoded[0].playback == .automatic)
+        #expect(decoded[1].playback == .automatic)
+    }
+
+    @Test func legacyKeyOnlyForLegacyKinds() throws {
+        #expect(PlaybackTarget.Kind.legacyStorable == [.plexamp, .macMediaKeys])
+        for kind in PlaybackTarget.Kind.allCases {
+            let sample: PlaybackTarget
+            switch kind {
+            case .plexamp: sample = Self.plexamp
+            case .macMediaKeys: sample = .macMediaKeys
+            }
+            let data = try JSONEncoder().encode(InputSetting(number: 1, playback: .target(sample)))
+            let object = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+            #expect((object["playbackTarget"] != nil) == PlaybackTarget.Kind.legacyStorable.contains(kind), "\(kind)")
+        }
+    }
+
+    @Test func catalogKeepsChoiceAndResolvesTarget() {
+        let settings = [
+            InputSetting(number: 1, playback: .target(Self.plexamp)),
+            InputSetting(number: 12, playback: .noTarget),
+        ]
+        let items = InputCatalog.items(model: .h590, settings: settings)
+        #expect(items[0].playbackTarget == Self.plexamp)
+        #expect(items[11].playback == .noTarget && items[11].playbackTarget == nil)
+        #expect(items[2].playback == .automatic && items[2].playbackTarget == nil)
+    }
+
+    @Test func editorFormMapsToChoice() {
+        let choices: [PlaybackChoice] = [.automatic, .noTarget, .target(Self.plexamp), .target(.macMediaKeys)]
+        for choice in choices { #expect(PlaybackChoiceForm(choice).choice == choice) }
+        var form = PlaybackChoiceForm(.target(Self.plexamp))
+        form.host = "  "
+        #expect(form.choice == .noTarget)
+        form.host = "192.0.2.187"
+        form.port = "x"
+        #expect(form.choice == .target(.plexamp(host: "192.0.2.187", port: 32500)))
+        form.tag = "bogus"
+        #expect(form.choice == .automatic)
     }
 }

@@ -8,10 +8,11 @@
 //   connection events to a `Phase` the UI can show. On iOS the connection is dropped on background and reopened
 //   on foreground (a suspended socket is not trustworthy). The amp broadcasts every change, so state shown here
 //   follows the front panel and other apps too.
-// Dependencies: HegelProtocol, HegelClient, SettingsStore, AmpActions, Playback, CustomButton.
+// Dependencies: HegelProtocol, HegelClient, HegelStreamer (StreamerError text), SettingsStore, AmpActions, Playback, CustomButton.
 import Foundation
 import HegelClient
 import HegelProtocol
+import HegelStreamer
 
 @MainActor @Observable
 public final class AmpController {
@@ -72,6 +73,9 @@ public final class AmpController {
 
     public var playbackUnavailableReason: String? { playbackDriver.unavailableReason }
 
+    /// The buttons the playback row may show.
+    public var playbackCommands: [PlaybackCommand] { PlaybackDrivers.rowCommands(driver: playbackDriver, state: playbackState) }
+
     /// Call after the user edited inputs or playback targets in settings.
     public func settingsDidChange() {
         updatePlaybackDriver(force: true)
@@ -80,8 +84,10 @@ public final class AmpController {
     private func updatePlaybackDriver(force: Bool = false) {
         let target = currentInput?.playbackTarget
         guard force || target != playbackDriverTarget else { return }
+        if target != playbackDriverTarget { playbackState = nil }
         playbackDriverTarget = target
-        playbackDriver = PlaybackDrivers.make(target, http: http, clientID: settings.plexClientID)
+        playbackDriver = PlaybackDrivers.make(
+            target, context: PlaybackContext(http: http, clientID: settings.plexClientID, ampAddress: settings.ampAddress))
         restartPlaybackPolling(for: playbackDriver)
     }
 
@@ -280,6 +286,7 @@ public final class AmpController {
         case PlaybackError.unavailable(let r): r
         case PlaybackError.httpStatus(let code): "The device answered HTTP \(code)."
         case PlaybackError.badURL(let u): "Bad URL: \(u)"
+        case StreamerError.bodyTooLarge: "The device sent more than 1 MiB."
         case CustomButtonError.noConnection: "Not connected to the amplifier."
         default: error.localizedDescription
         }

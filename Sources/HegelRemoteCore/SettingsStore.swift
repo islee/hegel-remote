@@ -5,6 +5,7 @@
 // Context: free-account signing (no App Groups), so plain UserDefaults is enough: intents run inside the app
 //   process. Scalars are stored under plain keys so launch arguments (`-lightSkinID silver`) override them, which
 //   the screenshot script relies on; collections are JSON blobs.
+//   Input settings decode per element, so one unreadable entry costs that entry, not the list.
 // Dependencies: Foundation, HegelProtocol, the Core model types.
 import Foundation
 import HegelProtocol
@@ -97,7 +98,7 @@ public final class SettingsStore {
         iconChoice = IconChoice(storageValue: defaults.string(forKey: Key.iconChoice))
         iconFollowsModel = defaults.object(forKey: Key.iconFollowsModel) as? Bool ?? true
         volumeControlOverride = defaults.string(forKey: Key.volumeControl).flatMap(VolumeControlKind.init(rawValue:))
-        inputSettings = Self.load([InputSetting].self, key: Key.inputSettings, from: defaults) ?? []
+        inputSettings = Self.load([LossyElement<InputSetting>].self, key: Key.inputSettings, from: defaults)?.compactMap(\.value) ?? []
         // First launch ships one example preset; an emptied list stays empty (the key then holds `[]`).
         customButtons = Self.load([CustomButton].self, key: Key.customButtons, from: defaults) ?? [.exampleLateNight]
         userSkins = Self.load([Skin].self, key: Key.userSkins, from: defaults) ?? []
@@ -186,6 +187,11 @@ public final class SettingsStore {
         defaults.set(migrated.darkID, forKey: Key.darkSkinID)
         defaults.removeObject(forKey: Key.skinID)
         return migrated
+    }
+
+    private struct LossyElement<T: Decodable>: Decodable {
+        let value: T?
+        init(from decoder: any Decoder) { value = try? T(from: decoder) }
     }
 
     private static func load<T: Decodable>(_ type: T.Type, key: String, from defaults: UserDefaults) -> T? {

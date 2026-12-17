@@ -29,7 +29,7 @@ struct CustomButtonsEditor: View {
                     settings.customButtons.append(CustomButton(label: "New button", actions: []))
                 }
             } footer: {
-                Text("Actions run in order; an amp command waits for the amplifier's reply before the next one. The HTTP action can call a Home Assistant webhook. DAC-Loop cannot be switched over IP (menu-only on the amp), so it is not offered.")
+                Text("Actions run in order; an amp command waits for the amplifier's reply before the next one. The HTTP action can call a Home Assistant webhook; redirects are not followed, so use the final URL. DAC-Loop cannot be switched over IP (menu-only on the amp), so it is not offered.")
             }
         }
         .formStyle(.grouped)
