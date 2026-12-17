@@ -52,7 +52,10 @@ The amp fetched an HTTPS Plex `plex.direct` file URL itself [L 2026-12-10].
   SHUFFLE, REPEAT_ONE, REPEAT_TRACK, REPEAT_ALL), `GetMediaInfo`, `GetTransportInfo`, `GetPositionInfo`,
   `GetDeviceCapabilities`, `GetTransportSettings`, `GetCurrentTransportActions`. **No `SetNextAVTransportURI`**: the amp
   holds one track, so the controller must start each next track itself, and gapless needs one continuous stream.
-  `Next` / `Previous` exist but there is no renderer queue for them to act on (not tested).
+  The state variables include `NumberOfTracks`, `CurrentTrack` and `NextAVTransportURI`, and the play modes include
+  `REPEAT_ALL`: what a renderer needs to play a multi-track URI (a playlist URL or a DIDL-Lite container) by itself,
+  with `Next` / `Previous` moving within it [L 2026-12-17, state variable list]. Whether the H590 accepts one is not
+  tested; `GetProtocolInfo` lists no playlist type. With a single-track URI, `Next` / `Previous` have nothing to act on.
 - RenderingControl: `GetVolume`, `SetVolume` (0-100), `GetMute`, `SetMute`, `ListPresets`, `SelectPreset`.
 - ConnectionManager: `GetProtocolInfo`, `GetCurrentConnectionIDs`, `GetCurrentConnectionInfo`.
 - Eventing: each service has an `eventSub` URL (GENA). The controller must run an HTTP server to receive events.
@@ -95,7 +98,7 @@ has power, input, volume and mute over IP control.
 | Spotify Connect | no | no | Needs the Spotify Web API (Premium) |
 | A stream started over UPnP by another controller (mConnect, BubbleUPnP, Music Assistant, a Plex bridge) | yes | Play/Pause/Stop/Seek | From AVTransport (3.2). Next/Prev belong to that controller's queue |
 | A stream started over UPnP by hegel-remote (radio, NAS files) | yes | yes | The app holds the queue; on iOS it advances only while the app runs [R] |
-| Plexamp headless (`PlexampDriver`) | yes | yes | Plex Companion player API on port 32500 (built) |
+| Plexamp headless or desktop feeding any input (`PlexampDriver`) | yes | yes | Plex Companion player API on port 32500 (built; the command endpoints are tested against a fake only) |
 | Any player on a USB / digital / analog input | no | Mac only | Mac media keys (built) drive the Mac's Now Playing app; no state |
 
 ## 5. Not possible over the network
@@ -107,7 +110,8 @@ has power, input, volume and mute over IP control.
 
 ## 6. Open (cheap probes, not yet run)
 - Does `GetPositionInfo` surface a radio stream's ICY title? Does the amp play an HLS URL or a `.pls` / `.m3u` link?
-- Do `Next` / `Previous` / `SetPlayMode` do anything with one URI loaded?
+- Does `SetAVTransportURI` accept a playlist (`.m3u` URL or a DIDL-Lite container), so that `NumberOfTracks` > 1 and
+  the amp advances by itself? Do `Next` / `Previous` / `SetPlayMode` then act on it?
 - Highest FLAC sample rate accepted over UPnP.
 - Is `activeUser` (3.4) set during a Spotify session; is bit 0x800 (3.3) set while AirPlay is paused, and from a Mac
   sender?
