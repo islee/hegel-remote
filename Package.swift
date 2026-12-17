@@ -38,7 +38,7 @@ targets += [
     .target(name: "HegelFakeAmp"),
     .executableTarget(name: "fakeamp", dependencies: ["HegelFakeAmp"]),
     .testTarget(name: "HegelClientTests", dependencies: ["HegelProtocol", "HegelClient", "HegelFakeAmp"]),
-    .target(name: "HegelRemoteCore", dependencies: ["HegelProtocol", "HegelClient"]),
+    .target(name: "HegelRemoteCore", dependencies: ["HegelProtocol", "HegelClient", "HegelStreamer"]),
     .testTarget(name: "HegelRemoteCoreTests", dependencies: ["HegelRemoteCore", "HegelProtocol", "HegelClient", "HegelFakeAmp", "HegelStreamer"]),
     .testTarget(name: "HegelDiscoveryTests", dependencies: ["HegelProtocol", "HegelDiscovery"]),
     .target(name: "HegelStreamer"),

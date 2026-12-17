@@ -4,7 +4,7 @@
 // Context: endpoints, from the Plex Companion protocol as used by Plex clients:
 //     GET /player/playback/{playPause|skipNext|skipPrevious}?type=music&commandID=<n>
 //     GET /player/timeline/poll?wait=0&type=music&commandID=<n>
-//   VERIFIED (2026-11-16, read-only, Plexamp headless on 192.168.0.187:32500): the timeline endpoint answers
+//   VERIFIED (2026-11-16, read-only, a Plexamp headless player on port 32500): the timeline endpoint answers
 //   `<MediaContainer commandID="1"><Timeline state="stopped" type="music" ... controllable="...,skipPrevious,...,playPause"/>...`.
 //   UNVERIFIED: the playback endpoints and whether the X-Plex-* headers are required; the real player was never
 //   sent a command during development (owner's rule). Tested against a fake HTTP server (AppTests).
@@ -23,6 +23,7 @@ public actor PlexampDriver: PlaybackDriver {
 
     public nonisolated let unavailableReason: String? = nil
     public nonisolated let reportsState = true
+    public nonisolated let commands: Set<PlaybackCommand> = [.previous, .playPause, .next]
 
     public init(host: String, port: Int = PlexampDriver.defaultPort, http: any HTTPClient, clientID: String) {
         self.host = host
@@ -31,8 +32,9 @@ public actor PlexampDriver: PlaybackDriver {
         self.clientID = clientID
     }
 
-    static func path(for command: PlaybackCommand) -> String {
+    static func path(for command: PlaybackCommand) -> String? {
         switch command {
+        case .stop: nil
         case .playPause: "/player/playback/playPause"
         case .next: "/player/playback/skipNext"
         case .previous: "/player/playback/skipPrevious"
@@ -40,7 +42,8 @@ public actor PlexampDriver: PlaybackDriver {
     }
 
     public func send(_ command: PlaybackCommand) async throws {
-        _ = try await get(Self.path(for: command), query: [("type", "music")])
+        guard let path = Self.path(for: command) else { throw PlaybackError.unavailable("Stop is not available for Plexamp.") }
+        _ = try await get(path, query: [("type", "music")])
     }
 
     public func poll() async throws -> PlaybackState? {

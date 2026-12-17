@@ -52,7 +52,7 @@ struct SetupView: View {
                 }
 
                 Section {
-                    TextField("192.168.0.10 or host:port", text: $manualText)
+                    TextField("192.168.1.20 or host:port", text: $manualText)
                         .textContentType(.URL)
                         .autocorrectionDisabled()
                         #if os(iOS)

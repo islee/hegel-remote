@@ -30,7 +30,7 @@ func makeDefaults() -> UserDefaults {
         a.iconChoice = .model("H590")
         a.iconFollowsModel = false
         a.volumeControlOverride = .slider
-        a.update(InputSetting(number: 1, name: "Pontus", isEnabled: true, playbackTarget: .plexamp(host: "192.168.0.187")))
+        a.update(InputSetting(number: 1, name: "Pontus", isEnabled: true, playback: .target(.plexamp(host: "192.0.2.187"))))
         a.update(InputSetting(number: 2, isEnabled: false))
         a.customButtons = []
         _ = try a.addUserSkin(json: try Skin.oled.encodeJSON().replacingID("custom"))
@@ -42,7 +42,7 @@ func makeDefaults() -> UserDefaults {
         #expect(b.iconChoice == .model("H590") && b.iconFollowsModel == false)
         #expect(b.volumeControl == .slider)
         #expect(b.input(number: 1)?.name == "Pontus")
-        #expect(b.input(number: 1)?.playbackTarget == .plexamp(host: "192.168.0.187", port: 32500))
+        #expect(b.input(number: 1)?.playbackTarget == .plexamp(host: "192.0.2.187", port: 32500))
         #expect(b.enabledInputs.map(\.number).contains(2) == false)
         #expect(b.customButtons.isEmpty, "an emptied list must not come back as the example preset")
         #expect(b.userSkins.map(\.id) == ["custom"] && b.allSkins.count == 4)
@@ -151,6 +151,39 @@ func makeDefaults() -> UserDefaults {
         #expect(s.skin == .silver)
         s.systemIsDark = true
         #expect(s.skin == .black)
+    }
+}
+
+@Suite @MainActor struct InputSettingsPersistenceTests {
+    @Test func inputSettingsDecodePerElement() throws {
+        let defaults = makeDefaults()
+        let json = #"[{"number":1,"name":"A","isEnabled":true},{"number":"x"},{"number":3,"name":"C","isEnabled":true}]"#
+        defaults.set(Data(json.utf8), forKey: "inputSettings")
+        let s = SettingsStore(defaults: defaults)
+        #expect(s.inputSettings.map(\.number) == [1, 3])
+        #expect(s.inputSettings.map(\.name) == ["A", "C"])
+    }
+
+    @Test func noTargetOnNetworkPersists() {
+        let defaults = makeDefaults()
+        let a = SettingsStore(defaults: defaults)
+        a.update(InputSetting(number: 12, playback: .noTarget))
+        a.update(InputSetting(number: 2, isEnabled: false))
+        let b = SettingsStore(defaults: defaults)
+        #expect(b.input(number: 12)?.playback == .noTarget)
+        #expect(b.input(number: 12)?.playbackTarget == nil)
+        #expect(b.input(number: 2)?.playback == .automatic)
+        #expect(b.input(number: 2)?.isEnabled == false)
+    }
+
+    @Test func blobFromOlderBuildLoads() {
+        let defaults = makeDefaults()
+        let json = #"[{"number":1,"name":"Pontus","isEnabled":true,"playbackTarget":{"plexamp":{"host":"192.0.2.187","port":32500}}},{"number":2,"isEnabled":false}]"#
+        defaults.set(Data(json.utf8), forKey: "inputSettings")
+        let s = SettingsStore(defaults: defaults)
+        #expect(s.input(number: 1)?.playback == .target(.plexamp(host: "192.0.2.187", port: 32500)))
+        #expect(s.input(number: 2)?.playback == .automatic)
+        #expect(s.input(number: 2)?.isEnabled == false)
     }
 }
 

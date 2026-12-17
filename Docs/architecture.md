@@ -82,7 +82,7 @@ Per the project rule "one small interface, variations as data":
 | Amp model | `AmpModel` (HegelKit: names, aliases, inputs) + `ModelCapabilities` (app: controls, volume range, support level, notes) | one row in each table |
 | Skin | `Skin` (Codable: colours, readout font, volume control) | a JSON file / pasted JSON; built-ins are the same type |
 | Model icon | `MODELS` in `make_icon.py`, `AppIcons.availableModelIcons`, `ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES` | one entry in each (README "Icons") |
-| Input | `InputSetting` (rename, enable, playback target) merged by `InputCatalog` | settings UI |
+| Input | `InputSetting` (rename, enable, playback choice: automatic, none or a target) merged by `InputCatalog` | settings UI |
 | Playback target | `PlaybackTarget` enum case + one `PlaybackDriver` | one case + one driver, `PlaybackDrivers.make` |
 | Custom button | `CustomButton { label, [ButtonAction] }`, `ButtonAction = amp(AmpAction) | http(HTTPRequestSpec)` | settings editor |
 
@@ -100,6 +100,17 @@ feeds the current input, via a per-input `PlaybackTarget` and a driver per kind:
   real player (tested against a fake HTTP server only).
 - `MacMediaKeysDriver` (macOS only): posts system media-key events; drives whatever owns Now Playing. No state.
 - `UnavailablePlaybackDriver`: the "none" case; carries the one-line reason the UI shows.
+
+- The choice is data (`PlaybackChoice`: `.automatic`, `.noTarget`, `.target`). `.automatic` resolves through the model;
+  no model declares a default yet, so it resolves to no target.
+- Each driver declares `commands`, and `PlaybackDrivers.rowCommands` (exposed as `AmpController.playbackCommands`) is
+  the one rule for which buttons a row shows (owner rule P14: a command path, and a reported state where the source has
+  one; Mac media keys are the stateless case).
+- Input settings are stored with the legacy `playbackTarget` key for Plexamp and media-keys targets only, so builds
+  before the choice keep reading the list; `SettingsStore` decodes the list per element.
+- Core's HTTP client (`HTTPClient`, refining HegelStreamer's `StreamerHTTP`) refuses redirects and caps bodies at
+  1 MiB, custom-button HTTP actions included: a URL that redirects fails with its 3xx status ("The device answered
+  HTTP 30x.").
 
 ### Siri / Shortcuts (`App/Intents/`)
 App Intents (no SiriKit entitlement). Each intent calls `IntentSupport.perform(AmpAction)`, which opens a short
