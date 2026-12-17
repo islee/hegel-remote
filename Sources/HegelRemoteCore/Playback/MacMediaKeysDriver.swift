@@ -14,6 +14,7 @@ import Foundation
 public struct MacMediaKeysDriver: PlaybackDriver {
     public let unavailableReason: String? = nil
     public let reportsState = false
+    public let commands: Set<PlaybackCommand> = [.previous, .playPause, .next]
 
     public init() {}
 
@@ -28,6 +29,7 @@ public struct MacMediaKeysDriver: PlaybackDriver {
         case .playPause: key = Self.keyPlay
         case .next: key = Self.keyNext
         case .previous: key = Self.keyPrevious
+        case .stop: throw PlaybackError.unavailable("The media keys have no Stop.")
         }
         await MainActor.run {
             post(key: key, down: true)

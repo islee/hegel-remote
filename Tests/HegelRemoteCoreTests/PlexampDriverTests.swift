@@ -71,18 +71,18 @@ import Testing
     let http = URLSessionHTTPClient()
 
     @Test func noTargetGivesTheDisabledDriverWithAReason() async {
-        let d = PlaybackDrivers.make(nil, http: http, clientID: "c")
+        let d = PlaybackDrivers.make(nil, context: PlaybackContext(http: http, clientID: "c"))
         #expect(d.unavailableReason == PlaybackDrivers.noTargetReason)
         #expect(d.reportsState == false)
         await #expect(throws: PlaybackError.self) { try await d.send(.playPause) }
     }
 
     @Test func plexampTargetGivesThePlexampDriver() {
-        #expect(PlaybackDrivers.make(.plexamp(host: "h"), http: http, clientID: "c") is PlexampDriver)
+        #expect(PlaybackDrivers.make(.plexamp(host: "h"), context: PlaybackContext(http: http, clientID: "c")) is PlexampDriver)
     }
 
     @Test func macMediaKeysIsUnavailableOffTheMac() {
-        let d = PlaybackDrivers.make(.macMediaKeys, http: http, clientID: "c")
+        let d = PlaybackDrivers.make(.macMediaKeys, context: PlaybackContext(http: http, clientID: "c"))
         #if os(macOS)
         #expect(d.unavailableReason == nil)
         #else
@@ -98,5 +98,59 @@ import Testing
         #expect(t.caption == "Plexamp at 192.168.0.187")
         #expect(PlaybackTarget.plexamp(host: "h", port: 1).caption == "Plexamp at h:1")
         #expect(t.kind == .plexamp)
+    }
+}
+
+/// A driver with a declared command set and nothing behind it.
+private struct StubDriver: PlaybackDriver {
+    var unavailableReason: String?
+    var reportsState: Bool
+    var commands: Set<PlaybackCommand>
+    func send(_ command: PlaybackCommand) async throws { throw PlaybackError.unavailable("stub") }
+    func poll() async throws -> PlaybackState? { nil }
+}
+
+@Suite struct PlaybackCommandPathTests {
+    static let three: Set<PlaybackCommand> = [.previous, .playPause, .next]
+
+    @Test func driversDeclareCommandPaths() {
+        #expect(PlexampDriver(host: "h", http: URLSessionHTTPClient(), clientID: "c").commands == Self.three)
+        #expect(UnavailablePlaybackDriver(reason: "r").commands.isEmpty)
+        #if os(macOS)
+        #expect(MacMediaKeysDriver().commands == Self.three)
+        #endif
+    }
+
+    @Test func stopThrowsBeforeAnyRequest() async throws {
+        let server = try await FakeHTTPServer.start()
+        defer { server.stop() }
+        let driver = PlexampDriver(host: "127.0.0.1", port: Int(server.port), http: URLSessionHTTPClient(timeout: 3), clientID: "c")
+        await #expect(throws: PlaybackError.self) { try await driver.send(.stop) }
+        #expect(server.received.isEmpty)
+        #if os(macOS)
+        await #expect(throws: PlaybackError.self) { try await MacMediaKeysDriver().send(.stop) }
+        #endif
+    }
+
+    @Test func rowCommandsFollowStateAndPath() {
+        let rule = PlaybackDrivers.rowCommands
+        let three = Self.three
+        let all: [PlaybackCommand] = [.previous, .playPause, .next]
+        #expect(rule(UnavailablePlaybackDriver(reason: "r"), PlaybackState(phase: .playing)) == [])
+        #expect(rule(StubDriver(unavailableReason: "r", reportsState: false, commands: three), nil) == [])
+        #expect(rule(StubDriver(reportsState: false, commands: three), nil) == all)
+        let http = URLSessionHTTPClient()
+        let media = PlaybackDrivers.make(.macMediaKeys, context: PlaybackContext(http: http, clientID: "c"))
+        #if os(macOS)
+        #expect(rule(media, nil) == all)
+        #else
+        #expect(rule(media, nil) == [])
+        #endif
+        let stateful = StubDriver(reportsState: true, commands: three)
+        #expect(rule(stateful, nil) == [])
+        #expect(rule(stateful, PlaybackState(phase: .paused)) == all)
+        let narrow = StubDriver(reportsState: true, commands: [.playPause, .stop])
+        #expect(rule(StubDriver(reportsState: true, commands: three), PlaybackState(phase: .paused, commands: [.playPause, .stop])) == [.playPause])
+        #expect(rule(narrow, PlaybackState(phase: .paused)) == [.playPause, .stop])
     }
 }

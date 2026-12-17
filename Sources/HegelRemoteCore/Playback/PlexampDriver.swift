@@ -23,6 +23,7 @@ public actor PlexampDriver: PlaybackDriver {
 
     public nonisolated let unavailableReason: String? = nil
     public nonisolated let reportsState = true
+    public nonisolated let commands: Set<PlaybackCommand> = [.previous, .playPause, .next]
 
     public init(host: String, port: Int = PlexampDriver.defaultPort, http: any HTTPClient, clientID: String) {
         self.host = host
@@ -31,8 +32,9 @@ public actor PlexampDriver: PlaybackDriver {
         self.clientID = clientID
     }
 
-    static func path(for command: PlaybackCommand) -> String {
+    static func path(for command: PlaybackCommand) -> String? {
         switch command {
+        case .stop: nil
         case .playPause: "/player/playback/playPause"
         case .next: "/player/playback/skipNext"
         case .previous: "/player/playback/skipPrevious"
@@ -40,7 +42,8 @@ public actor PlexampDriver: PlaybackDriver {
     }
 
     public func send(_ command: PlaybackCommand) async throws {
-        _ = try await get(Self.path(for: command), query: [("type", "music")])
+        guard let path = Self.path(for: command) else { throw PlaybackError.unavailable("Stop is not available for Plexamp.") }
+        _ = try await get(path, query: [("type", "music")])
     }
 
     public func poll() async throws -> PlaybackState? {

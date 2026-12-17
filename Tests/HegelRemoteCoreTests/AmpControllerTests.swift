@@ -34,7 +34,9 @@ import Testing
     @Test func connectsAndMirrorsInitialState() async throws {
         let amp = try await FakeAmp.start()
         defer { amp.stop() }
-        let c = makeController(amp: amp)
+        let settings = SettingsStore(defaults: makeDefaults())
+        settings.update(InputSetting(number: 12, playback: .noTarget))
+        let c = makeController(amp: amp, settings: settings)
         #expect(c.phase == .idle)
         c.connect()
         #expect(c.phase == .connecting)
@@ -43,6 +45,7 @@ import Testing
         #expect(c.displayVolume == 33)
         #expect(c.currentInput?.name == "Network")
         #expect(c.playbackUnavailableReason == PlaybackDrivers.noTargetReason)
+        #expect(c.playbackCommands.isEmpty)
         c.disconnect()
         #expect(c.phase == .idle)
     }
@@ -168,16 +171,19 @@ import Testing
         server.respond { _ in (200, PlexTimelineTests.liveSample.replacingOccurrences(of: "\"stopped\" time", with: "\"paused\" time")) }
 
         let settings = SettingsStore(defaults: makeDefaults())
-        settings.update(InputSetting(number: 1, name: "Pontus", playbackTarget: .plexamp(host: "127.0.0.1", port: Int(server.port))))
+        settings.update(InputSetting(number: 12, playback: .noTarget))
+        settings.update(InputSetting(number: 1, name: "Pontus", playback: .target(.plexamp(host: "127.0.0.1", port: Int(server.port)))))
         let c = makeController(amp: amp, settings: settings)
         c.playbackPollInterval = .milliseconds(100)
         c.connect()
         #expect(await waitUntil { c.amp.isComplete })
         #expect(c.playbackUnavailableReason != nil, "Network has no target")
+        #expect(c.playbackCommands.isEmpty)
 
         amp.frontPanel(input: 1)
         #expect(await waitUntil { c.playbackUnavailableReason == nil })
         #expect(await waitUntil { c.playbackState?.phase == .paused })
+        #expect(c.playbackCommands == [.previous, .playPause, .next])
 
         c.playback(.playPause)
         #expect(await waitUntil { server.received.contains { $0.path.hasPrefix("/player/playback/playPause") } })
@@ -187,6 +193,7 @@ import Testing
         c.settingsDidChange()
         #expect(c.playbackUnavailableReason == PlaybackDrivers.noTargetReason)
         #expect(await waitUntil { c.playbackState == nil })
+        #expect(c.playbackCommands.isEmpty)
         c.disconnect()
     }
 
