@@ -121,11 +121,13 @@ AirPlay picker on the LAN while running, so it is off by default). `--port <n>` 
 Screenshots in `Docs/screenshots/` are made with `Docs/screenshots/make.sh` against `fakeamp`.
 
 Never point tests at a real amplifier: `swift test` and the app tests start their own `FakeAmp` on loopback.
-`hegelctl --host <ip> --no-keepalive status` is the only read-only check against a live amp.
+`hegelctl --host <ip> --no-keepalive status` is a read-only check against a live amp; `hegelctl upnp status --host <ip>`
+is the second (the renderer's UPnP and AirPlay state, no write).
 
 ## Project layout
 ```
-Package.swift, Sources/, Tests/   Swift package: HegelProtocol (Linux-portable), HegelClient, HegelDiscovery, hegelctl,
+Package.swift, Sources/, Tests/   Swift package: HegelProtocol (Linux-portable), HegelClient, HegelDiscovery, HegelStreamer
+                                  (read-only UPnP/AirPlay renderer client), hegelctl,
                                   HegelFakeAmp + fakeamp (development only), HegelRemoteCore (the apps' logic layer)
                                   and their tests                                 -> Sources/README.md
 project.yml                       XcodeGen spec for the apps (HegelRemote iOS, HegelRemoteMac, HegelRemoteTests)
