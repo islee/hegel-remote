@@ -1,0 +1,55 @@
+#!/usr/bin/env bash
+# streamer-gates.sh: static gates for the UPnP streamer code (G-RO: the read-only target and the CLI send no write).
+#
+# Purpose: HegelStreamer is linked by hegelctl, which is run against the real amplifier; nothing in either may be able to
+#   send a UPnP write. The type-level guarantee is the closed internal `ReadAction` enum; this script checks it and
+#   backs it with a denylist. Run by scripts/verify.sh; exit 0 only when every gate passes.
+# Context: every grep's status is captured: 1 = no match (clean), 0 = match (violation), anything else = gate failure.
+#   Each gate checks that its scan directories exist and hold Swift files, and runs a positive control in the real tree.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+fail() { echo "streamer-gates: FAIL $*" >&2; exit 1; }
+need_swift_dir() {
+  [ -d "$1" ] || fail "missing directory $1"
+  compgen -G "$1/*.swift" > /dev/null || fail "no .swift files in $1"
+}
+expect_no_match() {  # <what> <grep args...>
+  local what=$1 rc=0; shift
+  grep "$@" || rc=$?
+  [ "$rc" -eq 1 ] || fail "$what (grep exit $rc)"
+}
+expect_match() {  # <what> <grep args...>
+  local what=$1 rc=0; shift
+  grep -q "$@" || rc=$?
+  [ "$rc" -eq 0 ] || fail "positive control: $what (grep exit $rc)"
+}
+
+WRITES='"(Play|Pause|Stop|Seek|Next|Previous|Record|SetAVTransportURI|SetNextAVTransportURI|SetPlayMode|SetRecordQualityMode|SetVolume|SetVolumeDB|SetMute|SetLoudness|SelectPreset|CreateObject|DestroyObject|UpdateObject|ImportResource|ExportResource|DeleteResource|StopTransferResource|CreateReference|PrepareForConnection|ConnectionComplete|X_[A-Za-z0-9_]+)"'
+
+# --- G-RO -------------------------------------------------------------------------------------------------------
+need_swift_dir Sources/HegelStreamer
+need_swift_dir Sources/hegelctl
+expect_match '"GetTransportInfo" in Sources/HegelStreamer' -rn --include='*.swift' '"GetTransportInfo"' Sources/HegelStreamer
+
+# (a) ReadAction: explicit raw values, at least 3, every one Get* or Browse.
+read_file=Sources/HegelStreamer/StreamerHTTP.swift
+[ -f "$read_file" ] || fail "missing $read_file"
+body=$(awk '/enum ReadAction/ { inside = 1; next } inside && /^[[:space:]]*}/ { exit } inside' "$read_file")
+multi=$(printf '%s\n' "$body" | grep -E '^[[:space:]]*case[[:space:]].*,' || true)
+[ -z "$multi" ] || fail "ReadAction declares several cases on one line (one case per line): $multi"
+raws=$(printf '%s\n' "$body" \
+  | grep -Eo 'case[[:space:]]+[A-Za-z0-9_]+[[:space:]]*=[[:space:]]*"[^"]*"' | grep -Eo '"[^"]*"' || true)
+n=$(printf '%s\n' "$raws" | grep -c '"' || true)
+[ "$n" -ge 3 ] || fail "ReadAction has $n explicit raw values (need >= 3, each written as case x = \"Name\")"
+bad=$(printf '%s\n' "$raws" | grep -Ev '^"(Get[A-Za-z0-9]*|Browse)"$' || true)
+[ -z "$bad" ] || fail "ReadAction raw values not Get*/Browse: $bad"
+
+# (b) denylist backstop over the read-only target and the CLI.
+expect_no_match 'write action name in HegelStreamer or hegelctl' -rnE --include='*.swift' "$WRITES" Sources/HegelStreamer Sources/hegelctl
+
+# (c) the CLI calls reader methods only: no SOAP codec, raw HTTP or URLSession of its own.
+expect_match 'perform( in Sources/HegelStreamer (control for the CLI pattern)' -rnE --include='*.swift' '\.perform\(' Sources/HegelStreamer
+expect_no_match 'hegelctl composes SOAP or HTTP itself' -rnE --include='*.swift' 'SOAP\.|\.perform\(|URLSession|URLRequest' Sources/hegelctl
+
+echo "streamer-gates: G-RO ok ($n read actions)"

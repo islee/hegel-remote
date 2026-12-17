@@ -1,0 +1,133 @@
+// SOAP.swift: UPnP SOAP envelope encode/decode and the small XML tree the other parsers share.
+//
+// Purpose: build a request envelope, read a response or fault, and give DeviceDescription and DIDLLite one
+//   local-name XML tree (renderers differ in prefixes and sometimes omit namespace declarations).
+// Context: XMLParser with namespace processing off; external entities are never resolved. Entities decode once, in the
+//   parser, so escaped DIDL inside a SOAP value arrives as the DIDL text. Faults arrive as HTTP 500 with a body.
+// Dependencies: Foundation (FoundationXML on Linux).
+import Foundation
+#if canImport(FoundationXML)
+import FoundationXML
+#endif
+
+public struct SOAPFault: Error, Equatable, Sendable {
+    public let faultCode: String
+    public let faultString: String
+    public let upnpErrorCode: Int?
+    public let upnpErrorDescription: String?
+}
+
+public enum SOAP {
+    static func envelope(serviceType: String, action: String, arguments: [(String, String)]) -> Data {
+        let args = arguments.map { "<\($0.0)>\(escape($0.1))</\($0.0)>" }.joined()
+        let xml = "<?xml version=\"1.0\" encoding=\"utf-8\"?>"
+            + "<s:Envelope xmlns:s=\"http://schemas.xmlsoap.org/soap/envelope/\" "
+            + "s:encodingStyle=\"http://schemas.xmlsoap.org/soap/encoding/\">"
+            + "<s:Body><u:\(action) xmlns:u=\"\(serviceType)\">\(args)</u:\(action)></s:Body></s:Envelope>"
+        return Data(xml.utf8)
+    }
+
+    static func escape(_ s: String) -> String {
+        var out = ""
+        for c in s {
+            switch c {
+            case "&": out += "&amp;"
+            case "<": out += "&lt;"
+            case ">": out += "&gt;"
+            case "\"": out += "&quot;"
+            case "'": out += "&apos;"
+            default: out.append(c)
+            }
+        }
+        return out
+    }
+
+    /// The children of `<action>Response` as name to text; a Fault body throws `.soapFault`.
+    static func parseResponse(_ data: Data, action: String) throws -> [String: String] {
+        guard let root = XMLNode.parse(data) else { throw StreamerError.malformed("SOAP response is not XML") }
+        if let response = root.firstDescendant("\(action)Response") {
+            return Dictionary(response.children.map { ($0.name, $0.text) }, uniquingKeysWith: { first, _ in first })
+        }
+        if let fault = fault(in: root) { throw StreamerError.soapFault(fault) }
+        throw StreamerError.malformed("no \(action)Response element")
+    }
+
+    static func parseFault(_ data: Data) -> SOAPFault? {
+        XMLNode.parse(data).flatMap(fault(in:))
+    }
+
+    private static func fault(in root: XMLNode) -> SOAPFault? {
+        guard let node = root.firstDescendant("Fault") else { return nil }
+        let code = node.firstDescendant("errorCode")?.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        return SOAPFault(
+            faultCode: node.child("faultcode")?.text ?? "",
+            faultString: node.child("faultstring")?.text ?? "",
+            upnpErrorCode: code.flatMap { Int($0) },
+            upnpErrorDescription: node.firstDescendant("errorDescription")?.text)
+    }
+}
+
+/// A parsed element, matched by local name (the part after the last colon).
+final class XMLNode {
+    let name: String
+    let attributes: [String: String]
+    var text = ""
+    var children: [XMLNode] = []
+
+    init(qualifiedName: String, attributes: [String: String]) {
+        name = qualifiedName.split(separator: ":", omittingEmptySubsequences: false).last.map(String.init) ?? qualifiedName
+        self.attributes = attributes
+    }
+
+    func child(_ local: String) -> XMLNode? { children.first { $0.name == local } }
+
+    func childText(_ local: String) -> String? { child(local)?.text.trimmingCharacters(in: .whitespacesAndNewlines) }
+
+    func firstDescendant(_ local: String) -> XMLNode? {
+        for c in children {
+            if c.name == local { return c }
+            if let found = c.firstDescendant(local) { return found }
+        }
+        return nil
+    }
+
+    func descendants(_ local: String) -> [XMLNode] {
+        children.flatMap { ($0.name == local ? [$0] : []) + $0.descendants(local) }
+    }
+
+    /// The root element, or nil when the data is not well-formed XML.
+    static func parse(_ data: Data) -> XMLNode? {
+        let parser = XMLParser(data: data)
+        parser.shouldProcessNamespaces = false
+        parser.shouldResolveExternalEntities = false
+        let builder = TreeBuilder()
+        parser.delegate = builder
+        guard parser.parse() else { return nil }
+        return builder.root
+    }
+}
+
+private final class TreeBuilder: NSObject, XMLParserDelegate {
+    var root: XMLNode?
+    private var stack: [XMLNode] = []
+
+    func parser(_ parser: XMLParser, didStartElement elementName: String, namespaceURI: String?,
+                qualifiedName qName: String?, attributes attributeDict: [String: String]) {
+        let node = XMLNode(qualifiedName: elementName, attributes: attributeDict)
+        stack.last?.children.append(node)
+        if root == nil { root = node }
+        stack.append(node)
+    }
+
+    func parser(_ parser: XMLParser, didEndElement elementName: String, namespaceURI: String?, qualifiedName qName: String?) {
+        _ = stack.popLast()
+    }
+
+    func parser(_ parser: XMLParser, foundCharacters string: String) {
+        stack.last?.text += string
+    }
+
+    func parser(_ parser: XMLParser, foundCDATA CDATABlock: Data) {
+        stack.last?.text += String(decoding: CDATABlock, as: UTF8.self)
+    }
+}

@@ -1,5 +1,5 @@
 # Minimum swift-testing test counts and the exact number of test runs (one per test target), checked by
 # scripts/verify.sh. Format: <name> <min tests> <test runs>. A PR that adds tests raises the minimum in the same diff;
 # lowering one, or changing the run count, needs the reviewer's explicit agreement in the PR.
-swift-test 105 4
+swift-test 132 5
 xcodebuild-mac 75 1

@@ -2,12 +2,13 @@
 //
 // Purpose: exercise HegelKit from a terminal: status, set commands, watch, discover.
 // Context: no argument-parser dependency; arguments are parsed by hand. Exit code 0 ok, 1 runtime failure, 2 usage.
-// Dependencies: HegelProtocol, HegelClient, HegelDiscovery.
+// Dependencies: HegelProtocol, HegelClient, HegelDiscovery, HegelStreamer.
 import Dispatch
 import Foundation
 import HegelClient
 import HegelDiscovery
 import HegelProtocol
+import HegelStreamer
 
 let usage = """
 usage: hegelctl [--host <ip>] [--port 50001] [--json] [--no-keepalive] <command>
@@ -19,17 +20,22 @@ usage: hegelctl [--host <ip>] [--port 50001] [--json] [--no-keepalive] <command>
   input <n>
   watch                     stream events until Ctrl-C
   discover [seconds]        find amps on the LAN (no --host needed)
+  upnp status (--host <ip> | --url <description url>) [--airplay-info <url>] [--json] [--raw]
+                            what the renderer is playing; reads only, sends no UPnP write
 
 --no-keepalive skips the -r.3 reset-timer packet the client normally sends on connect and every 2 minutes.
+--raw may print library titles and stream URLs with tokens: sanitise before committing any of it.
 """
 
 // WHY: amp replies, Bonjour names and error text come from the network; escape control characters so a device
 // on the LAN can't inject terminal escape sequences into text-mode output. JSON output is escaped by JSONSerialization.
-func printable(_ s: String) -> String {
+func printable(_ s: String, keepLayout: Bool = false) -> String {
     var out = ""
     for scalar in s.unicodeScalars {
         let v = scalar.value
-        if v < 0x20 || (0x7F...0x9F).contains(v) {
+        if keepLayout && (v == 0x0A || v == 0x0D || v == 0x09) {
+            out.unicodeScalars.append(scalar)
+        } else if v < 0x20 || (0x7F...0x9F).contains(v) {
             out += String(format: "\\x%02X", v)
         } else {
             out.unicodeScalars.append(scalar)
@@ -112,6 +118,9 @@ var host: String?
 var port: UInt16 = 50001
 var asJSON = false
 var keepalive = true
+var descriptionURLArg: String?
+var airplayInfoArg: String?
+var rawBodies = false
 var rest: [String] = []
 while !args.isEmpty {
     let a = args.removeFirst()
@@ -122,6 +131,9 @@ while !args.isEmpty {
         port = p
     case "--json": asJSON = true
     case "--no-keepalive": keepalive = false
+    case "--url": descriptionURLArg = args.isEmpty ? nil : args.removeFirst()
+    case "--airplay-info": airplayInfoArg = args.isEmpty ? nil : args.removeFirst()
+    case "--raw": rawBodies = true
     case "-h", "--help": print(usage); exit(0)
     default: rest.append(a)
     }
@@ -154,6 +166,62 @@ func plan() -> (Command, @Sendable (AmpEvent) -> Bool)? {
     }
 }
 
+// MARK: UPnP status
+
+func clock(_ seconds: Double?) -> String {
+    guard let seconds else { return "-" }
+    let total = Int(seconds)
+    return "\(total / 60):" + String(format: "%02d", total % 60)
+}
+
+/// Prints one status line (or JSON) from the renderer's read-only actions; exits 1 on a renderer failure.
+func runUPnPStatus(descriptionURL: URL, airplayURL: URL?, asJSON: Bool, raw: Bool) async {
+    var trace: (@Sendable (String, Data) -> Void)?
+    if raw {
+        trace = { name, body in
+            print("--- \(name) ---")
+            print(printable(String(decoding: body, as: UTF8.self), keepLayout: true))
+        }
+    }
+    let reader = RendererReader(descriptionURL: descriptionURL, trace: trace)
+    let transport: TransportInfo, media: MediaInfo, position: PositionInfo
+    do {
+        transport = try await reader.transportInfo()
+        media = try await reader.mediaInfo()
+        position = try await reader.positionInfo()
+    } catch {
+        let reason = (error as? StreamerError).map { "\($0)" } ?? error.localizedDescription
+        fail("upnp status failed: \(reason)")
+    }
+    let airplay: AirPlayInfo?
+    if let airplayURL { airplay = try? await AirPlayInfo.fetch(airplayURL) } else { airplay = nil }
+
+    let meta = position.metadata ?? media.metadata
+    let format = meta?.resources.first.map { FormatLine.make($0) }
+    let duration = position.durationSeconds ?? meta?.resources.first?.durationSeconds
+    let uriHost = (position.trackURI ?? media.currentURI).flatMap { URL(string: $0)?.host }
+    let hint = airplay.map { $0.sessionHint ? "on" : "off" } ?? "unavailable"
+    if asJSON {
+        func v(_ x: Any?) -> Any { x ?? NSNull() }
+        var object: [String: Any] = ["state": transport.state.label, "airplayHint": hint]
+        object["title"] = v(meta?.title)
+        object["artist"] = v(meta?.artist)
+        object["album"] = v(meta?.album)
+        object["format"] = v(format)
+        object["positionSeconds"] = v(position.relTimeSeconds)
+        object["durationSeconds"] = v(duration)
+        object["uriHost"] = v(uriHost)
+        object["statusFlags"] = v(airplay?.statusFlags)
+        print(json(object))
+    } else {
+        func f(_ x: String?) -> String { x.map { printable($0) } ?? "-" }
+        let flags = airplay.map { "0x" + String($0.statusFlags, radix: 16) } ?? "-"
+        print("state=\(printable(transport.state.label)) title=\(f(meta?.title)) artist=\(f(meta?.artist)) album=\(f(meta?.album)) "
+              + "format=\(f(format)) position=\(clock(position.relTimeSeconds))/\(clock(duration)) uri-host=\(f(uriHost)) "
+              + "airplay-hint=\(hint) (statusFlags \(flags))")
+    }
+}
+
 // MARK: Run
 
 if verb == "discover" {
@@ -169,6 +237,18 @@ if verb == "discover" {
         }
     }
     if found == 0 { FileHandle.standardError.write(Data("no amps found\n".utf8)); exit(1) }
+    exit(0)
+}
+
+if verb == "upnp" {
+    guard operands.first == "status" else { fail(usage, code: 2) }
+    let descriptionString = descriptionURLArg ?? host.map { "http://\($0):38400/description.xml" }
+    guard let descriptionString, let descriptionURL = URL(string: descriptionString), descriptionURL.host != nil else {
+        fail("upnp status needs --host or --url\n" + usage, code: 2)
+    }
+    let airplayString = airplayInfoArg ?? host.map { "http://\($0):7000/info" }
+    await runUPnPStatus(descriptionURL: descriptionURL, airplayURL: airplayString.flatMap { URL(string: $0) },
+                        asJSON: asJSON, raw: rawBodies)
     exit(0)
 }
 

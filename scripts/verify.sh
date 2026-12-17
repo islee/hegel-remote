@@ -49,5 +49,7 @@ xcodebuild -scheme HegelRemoteMac -destination 'platform=macOS' build CODE_SIGNI
 step "Mac tests"
 xcodebuild test -scheme HegelRemoteMac -destination 'platform=macOS' CODE_SIGNING_ALLOWED=NO 2>&1 | tee "$logs/xcodebuild-mac.log"
 check_floor xcodebuild-mac "$logs/xcodebuild-mac.log"
+step "streamer gates"
+bash scripts/streamer-gates.sh
 echo
 echo "verify: OK"
