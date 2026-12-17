@@ -69,7 +69,7 @@ struct InputDetailEditor: View {
                     ForEach(PlaybackTarget.Kind.availableHere) { k in Text(k.displayName).tag(k.rawValue) }
                 }
                 if form.tag == PlaybackTarget.Kind.plexamp.rawValue {
-                    TextField("Plexamp host (e.g. 192.168.0.187)", text: $form.host)
+                    TextField("Plexamp host (e.g. 192.168.1.50)", text: $form.host)
                         .autocorrectionDisabled()
                     TextField("Port", text: $form.port)
                 }

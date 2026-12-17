@@ -78,7 +78,7 @@ import Testing
 
 @Suite struct AmpAddressTests {
     @Test func parsesHostAndOptionalPort() {
-        #expect(AmpAddress.parse("192.168.0.10") == AmpAddress(host: "192.168.0.10"))
+        #expect(AmpAddress.parse("192.0.2.10") == AmpAddress(host: "192.0.2.10"))
         #expect(AmpAddress.parse(" 127.0.0.1:50002 ") == AmpAddress(host: "127.0.0.1", port: 50002))
         #expect(AmpAddress.parse("amp.local")?.host == "amp.local")
         #expect(AmpAddress.parse("") == nil)

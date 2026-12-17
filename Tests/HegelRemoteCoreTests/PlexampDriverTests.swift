@@ -3,7 +3,7 @@ import Testing
 @testable import HegelRemoteCore
 
 @Suite struct PlexTimelineTests {
-    /// Verbatim from the owner's Plexamp headless (192.168.0.187:32500) on 2026-11-16, read-only GET.
+    /// Verbatim from a Plexamp headless player (port 32500) on 2026-11-16, read-only GET.
     static let liveSample = """
     <MediaContainer commandID="1"><Timeline state="stopped" time="0" type="music" itemType="music" volume="100" shuffle="0" repeat="0" controllable="volume,repeat,skipPrevious,seekTo,stepBack,stepForward,stop,playPause"/><Timeline type="video" state="stopped"/><Timeline type="photo" state="stopped"/></MediaContainer>
     """
@@ -92,10 +92,10 @@ import Testing
     }
 
     @Test func targetIsCodableAndCaptioned() throws {
-        let t = PlaybackTarget.plexamp(host: "192.168.0.187")
+        let t = PlaybackTarget.plexamp(host: "192.0.2.187")
         let data = try JSONEncoder().encode(t)
         #expect(try JSONDecoder().decode(PlaybackTarget.self, from: data) == t)
-        #expect(t.caption == "Plexamp at 192.168.0.187")
+        #expect(t.caption == "Plexamp at 192.0.2.187")
         #expect(PlaybackTarget.plexamp(host: "h", port: 1).caption == "Plexamp at h:1")
         #expect(t.kind == .plexamp)
     }

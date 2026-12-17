@@ -31,7 +31,7 @@ public struct AmpAddress: Hashable, Sendable, Codable {
         return model.displayName
     }
 
-    /// Parses what a user types in the manual field: `192.168.0.10`, `192.168.0.10:50002` or `amp.local`.
+    /// Parses what a user types in the manual field: `192.168.1.20`, `192.168.1.20:50002` or `amp.local`.
     /// Returns nil for an empty host or a bad port.
     public static func parse(_ text: String) -> AmpAddress? {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)

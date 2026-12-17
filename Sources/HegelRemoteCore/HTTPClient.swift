@@ -5,9 +5,10 @@
 // Context: LAN only (http:// to private hosts). The Info.plist allows arbitrary loads for that reason. Core's seam
 //   refines HegelStreamer's `StreamerHTTP` (one requirement, one protocol), so one client or one stub serves the
 //   Plexamp driver, custom buttons and the UPnP readers. Every request goes to an untrusted LAN device, so the client
-//   never follows a redirect and caps a body at 1 MiB; custom buttons have no redirect opt-in (their documented use
-//   is a webhook POST, which URLSession would turn into a GET on 301/302/303, so following would not deliver it
-//   anyway). A button whose URL redirects fails with its 3xx status.
+//   never follows a redirect and rejects a received body over 1 MiB (checked after the download; the request
+//   timeout bounds the transfer). Custom buttons have no redirect opt-in: their documented use is a webhook POST,
+//   which URLSession would turn into a GET on 301/302/303, so following would not deliver it anyway. A button whose
+//   URL redirects fails with its 3xx status.
 // Dependencies: Foundation, HegelStreamer (StreamerHTTP, StreamerError, maxBodyBytes).
 import Foundation
 import HegelStreamer

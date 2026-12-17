@@ -4,7 +4,7 @@
 // Context: endpoints, from the Plex Companion protocol as used by Plex clients:
 //     GET /player/playback/{playPause|skipNext|skipPrevious}?type=music&commandID=<n>
 //     GET /player/timeline/poll?wait=0&type=music&commandID=<n>
-//   VERIFIED (2026-11-16, read-only, Plexamp headless on 192.168.0.187:32500): the timeline endpoint answers
+//   VERIFIED (2026-11-16, read-only, a Plexamp headless player on port 32500): the timeline endpoint answers
 //   `<MediaContainer commandID="1"><Timeline state="stopped" type="music" ... controllable="...,skipPrevious,...,playPause"/>...`.
 //   UNVERIFIED: the playback endpoints and whether the X-Plex-* headers are required; the real player was never
 //   sent a command during development (owner's rule). Tested against a fake HTTP server (AppTests).

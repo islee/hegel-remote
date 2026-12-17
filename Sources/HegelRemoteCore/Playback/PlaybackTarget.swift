@@ -53,7 +53,7 @@ public enum PlaybackTarget: Hashable, Sendable, Codable {
         }
     }
 
-    /// Short caption for the playback row: "Plexamp at 192.168.0.187".
+    /// Short caption for the playback row: "Plexamp at 192.168.1.50".
     public var caption: String {
         switch self {
         case .plexamp(let host, let port): port == 32500 ? "Plexamp at \(host)" : "Plexamp at \(host):\(port)"
