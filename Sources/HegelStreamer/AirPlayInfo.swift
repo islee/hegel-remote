@@ -26,7 +26,8 @@ public struct AirPlayInfo: Sendable, Equatable {
     public static func fetch(_ url: URL, http: any StreamerHTTP = URLSessionStreamerHTTP()) async throws -> AirPlayInfo {
         var request = URLRequest(url: url)
         request.httpMethod = "GET"
-        let (body, response) = try await http.perform(request)
+        let (rawBody, response) = try await http.perform(request)
+        let body = try capped(rawBody)
         guard response.statusCode == 200 else { throw StreamerError.httpStatus(response.statusCode) }
         guard let info = parse(plist: body) else { throw StreamerError.malformed("AirPlay /info") }
         return info

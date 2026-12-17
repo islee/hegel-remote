@@ -38,13 +38,14 @@ public enum TransportState: Sendable, Equatable {
 }
 
 public enum HMS {
-    /// `H+:MM:SS(.fff)?` to seconds; empty, NOT_IMPLEMENTED or anything else is nil.
+    /// `H+:MM:SS(.fff)?` to seconds; empty, NOT_IMPLEMENTED, more than 100000 hours or anything else is nil.
     public static func parse(_ s: String) -> Double? {
         let parts = s.split(separator: ":", omittingEmptySubsequences: false)
         guard parts.count == 3, let h = Int(parts[0]), let m = Int(parts[1]), (0..<60).contains(m),
               let sec = Double(parts[2]), sec >= 0, sec < 60, !parts[2].hasPrefix("+"), !parts[2].hasPrefix("-"),
-              h >= 0 else { return nil }
-        return Double(h * 3600 + m * 60) + sec
+              h >= 0, h <= 100_000 else { return nil }
+        let total = Double(h) * 3600 + Double(m * 60) + sec
+        return total.isFinite ? total : nil
     }
 }
 
@@ -110,7 +111,8 @@ public actor RendererReader {
         if let cached { return cached }
         var request = URLRequest(url: descriptionURL)
         request.httpMethod = "GET"
-        let (body, response) = try await http.perform(request)
+        let (rawBody, response) = try await http.perform(request)
+        let body = try capped(rawBody)
         trace?("description", body)
         guard response.statusCode == 200 else { throw StreamerError.httpStatus(response.statusCode) }
         let parsed = try DeviceDescription.parse(body, fetchedFrom: descriptionURL)

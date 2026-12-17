@@ -2,7 +2,9 @@
 //
 // Purpose: find each service's absolute control URL, whichever of the root or an embedded device hosts it.
 // Context: relative URLs resolve against `URLBase` when present, else the URL the description was fetched from.
-//   Service types are matched by `urn:schemas-upnp-org:service:<Name>:` prefix so any version is accepted.
+//   Service types are matched by `urn:schemas-upnp-org:service:<Name>:` prefix so any version is accepted, and only
+//   when well formed (SOAP.isValidServiceType). A service whose control or event URL is not http on the host and port
+//   the description was fetched from (URLBase included) is dropped, so a description cannot aim a request elsewhere.
 // Dependencies: Foundation, SOAP.swift (XMLNode).
 import Foundation
 
@@ -28,10 +30,16 @@ public struct DeviceDescription: Sendable, Equatable {
             guard let s, !s.isEmpty else { return nil }
             return URL(string: s, relativeTo: base)?.absoluteURL
         }
+        func sameOrigin(_ url: URL) -> Bool {
+            url.scheme?.lowercased() == "http" && url.host?.lowercased() == fetchedFrom.host?.lowercased()
+                && (url.port ?? 80) == (fetchedFrom.port ?? 80)
+        }
         let services = device.descendants("service").compactMap { node -> ServiceEndpoint? in
-            guard let type = node.childText("serviceType"), let control = resolve(node.childText("controlURL")) else { return nil }
-            return ServiceEndpoint(serviceType: type, serviceId: node.childText("serviceId") ?? "", controlURL: control,
-                                   eventSubURL: resolve(node.childText("eventSubURL")))
+            guard let type = node.childText("serviceType"), SOAP.isValidServiceType(type),
+                  let control = resolve(node.childText("controlURL")), sameOrigin(control) else { return nil }
+            let event = resolve(node.childText("eventSubURL"))
+            if let event, !sameOrigin(event) { return nil }
+            return ServiceEndpoint(serviceType: type, serviceId: node.childText("serviceId") ?? "", controlURL: control, eventSubURL: event)
         }
         return DeviceDescription(
             deviceType: device.childText("deviceType") ?? "", friendlyName: device.childText("friendlyName") ?? "",

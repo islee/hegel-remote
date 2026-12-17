@@ -24,7 +24,7 @@ usage: hegelctl [--host <ip>] [--port 50001] [--json] [--no-keepalive] <command>
                             what the renderer is playing; reads only, sends no UPnP write
 
 --no-keepalive skips the -r.3 reset-timer packet the client normally sends on connect and every 2 minutes.
---raw may print library titles and stream URLs with tokens: sanitise before committing any of it.
+--raw writes the bodies to stderr (stdout stays clean for --json) and may print library titles and stream URLs with tokens: sanitise before committing any of it.
 """
 
 // WHY: amp replies, Bonjour names and error text come from the network; escape control characters so a device
@@ -179,8 +179,8 @@ func runUPnPStatus(descriptionURL: URL, airplayURL: URL?, asJSON: Bool, raw: Boo
     var trace: (@Sendable (String, Data) -> Void)?
     if raw {
         trace = { name, body in
-            print("--- \(name) ---")
-            print(printable(String(decoding: body, as: UTF8.self), keepLayout: true))
+            let text = "--- \(name) ---\n" + printable(String(decoding: body, as: UTF8.self), keepLayout: true) + "\n"
+            FileHandle.standardError.write(Data(text.utf8))
         }
     }
     let reader = RendererReader(descriptionURL: descriptionURL, trace: trace)

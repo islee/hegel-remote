@@ -1,9 +1,12 @@
 // StreamerHTTP.swift: the HTTP seam, error type and the closed set of read-only UPnP actions.
 //
-// Purpose: everything HegelStreamer sends goes through `SOAPClient.call`, which accepts only a `ReadAction`; the type
-//   has no case that writes, so no caller can send a UPnP write (checked again by scripts/streamer-gates.sh).
+// Purpose: `SOAPClient.call` is the only SOAP sender and accepts only a `ReadAction`, a type with no case that writes.
+//   That closes SOAP calls only: the description and AirPlay GETs go through `StreamerHTTP` directly, and nothing
+//   here stops a future caller from performing another request. scripts/streamer-gates.sh is a backstop (raw values,
+//   a denylist of write names, the CLI's imports of HTTP types); code review is the rest.
 // Context: UPnP faults arrive as HTTP 500 with a SOAP body. Adding a case here means adding a read (Get* or Browse);
-//   the gate fails on any other raw value and on several cases per line.
+//   the gate fails on a case without an explicit Get*/Browse raw value and on several cases per line. Responses are
+//   capped at `maxBodyBytes` and redirects are refused: a device on the LAN is untrusted input.
 // Dependencies: Foundation (FoundationNetworking on Linux).
 import Foundation
 #if canImport(FoundationNetworking)
@@ -14,6 +17,22 @@ public protocol StreamerHTTP: Sendable {
     func perform(_ request: URLRequest) async throws -> (Data, HTTPURLResponse)
 }
 
+public let maxBodyBytes = 1 << 20
+
+/// Returns the body, or throws `.bodyTooLarge` past `maxBodyBytes`; every consumer of a body calls it before parsing.
+func capped(_ data: Data) throws -> Data {
+    guard data.count <= maxBodyBytes else { throw StreamerError.bodyTooLarge }
+    return data
+}
+
+/// Answers every HTTP redirect with "do not follow": the 3xx is returned and surfaces as `.httpStatus`.
+final class NoRedirectDelegate: NSObject, URLSessionTaskDelegate, Sendable {
+    func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+                    newRequest request: URLRequest, completionHandler: @escaping @Sendable (URLRequest?) -> Void) {
+        completionHandler(nil)
+    }
+}
+
 public struct URLSessionStreamerHTTP: StreamerHTTP {
     let session: URLSession
 
@@ -22,13 +41,13 @@ public struct URLSessionStreamerHTTP: StreamerHTTP {
         config.timeoutIntervalForRequest = timeout
         config.timeoutIntervalForResource = timeout
         config.waitsForConnectivity = false
-        session = URLSession(configuration: config)
+        session = URLSession(configuration: config, delegate: NoRedirectDelegate(), delegateQueue: nil)
     }
 
     public func perform(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
         let (data, response) = try await session.data(for: request)
         guard let http = response as? HTTPURLResponse else { throw StreamerError.malformed("not an HTTP response") }
-        return (data, http)
+        return (try capped(data), http)
     }
 }
 
@@ -38,6 +57,7 @@ public enum StreamerError: Error, Equatable, Sendable {
     case notADevice
     case missingService(String)
     case malformed(String)
+    case bodyTooLarge
 }
 
 enum ReadAction: String, Sendable {
@@ -68,10 +88,13 @@ struct SOAPClient {
     func call(_ action: ReadAction, on service: ServiceEndpoint, arguments: [(String, String)]) async throws -> [String: String] {
         var request = URLRequest(url: service.controlURL)
         request.httpMethod = "POST"
-        request.httpBody = SOAP.envelope(serviceType: service.serviceType, action: action.rawValue, arguments: arguments)
+        request.httpBody = try SOAP.envelope(serviceType: service.serviceType, action: action.rawValue, arguments: arguments)
+        let soapAction = "\"\(service.serviceType)#\(action.rawValue)\""
+        guard !soapAction.unicodeScalars.contains(where: { $0 == "\r" || $0 == "\n" }) else { throw StreamerError.malformed("header value") }
         request.setValue("text/xml; charset=\"utf-8\"", forHTTPHeaderField: "Content-Type")
-        request.setValue("\"\(service.serviceType)#\(action.rawValue)\"", forHTTPHeaderField: "SOAPACTION")
-        let (body, response) = try await http.perform(request)
+        request.setValue(soapAction, forHTTPHeaderField: "SOAPACTION")
+        let (rawBody, response) = try await http.perform(request)
+        let body = try capped(rawBody)
         trace?(action.rawValue, body)
         switch response.statusCode {
         case 200:

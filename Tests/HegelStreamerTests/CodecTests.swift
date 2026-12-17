@@ -30,10 +30,10 @@ enum Fixture {
             + "xmlns:upnp=\"urn:schemas-upnp-org:metadata-1-0/upnp/\">\(inner)</DIDL-Lite>"
     }
 
-    static func description(urlBase: String? = nil, control: String = "/ctl/avt", embedded: Bool = false) -> Data {
+    static func description(urlBase: String? = nil, control: String = "/ctl/avt", eventSub: String = "/evt/avt", embedded: Bool = false) -> Data {
         let base = urlBase.map { "<URLBase>\($0)</URLBase>" } ?? ""
         let avt = "<service><serviceType>\(Fixture.avt)</serviceType><serviceId>urn:upnp-org:serviceId:AVTransport</serviceId>"
-            + "<controlURL>\(control)</controlURL><eventSubURL>/evt/avt</eventSubURL></service>"
+            + "<controlURL>\(control)</controlURL><eventSubURL>\(eventSub)</eventSubURL></service>"
         let inner = embedded ? "<deviceList><device><deviceType>urn:x:device:Sub:1</deviceType><serviceList>\(avt)</serviceList></device></deviceList>"
                              : "<serviceList>\(avt)</serviceList>"
         return Data("""
@@ -44,17 +44,17 @@ enum Fixture {
 }
 
 @Suite struct CodecTests {
-    @Test func envelopeIsExact() {
-        let data = SOAP.envelope(serviceType: Fixture.avt, action: "GetTransportInfo", arguments: [("InstanceID", "0")])
+    @Test func envelopeIsExact() throws {
+        let data = try SOAP.envelope(serviceType: Fixture.avt, action: "GetTransportInfo", arguments: [("InstanceID", "0")])
         let expected = "<?xml version=\"1.0\" encoding=\"utf-8\"?><s:Envelope xmlns:s=\"http://schemas.xmlsoap.org/soap/envelope/\" "
             + "s:encodingStyle=\"http://schemas.xmlsoap.org/soap/encoding/\"><s:Body>"
             + "<u:GetTransportInfo xmlns:u=\"\(Fixture.avt)\"><InstanceID>0</InstanceID></u:GetTransportInfo></s:Body></s:Envelope>"
         #expect(String(decoding: data, as: UTF8.self) == expected)
     }
 
-    @Test func argumentsAreEscapedOnce() {
+    @Test func argumentsAreEscapedOnce() throws {
         let value = "<DIDL-Lite><item><dc:title>A & \"B\"</dc:title></item></DIDL-Lite>"
-        let xml = String(decoding: SOAP.envelope(serviceType: Fixture.avt, action: "X", arguments: [("M", value)]), as: UTF8.self)
+        let xml = String(decoding: try SOAP.envelope(serviceType: Fixture.avt, action: "X", arguments: [("M", value)]), as: UTF8.self)
         #expect(xml.contains("&lt;DIDL-Lite&gt;&lt;item&gt;&lt;dc:title&gt;A &amp; &quot;B&quot;"))
         #expect(!xml.contains("&amp;amp;"))
     }
@@ -147,8 +147,10 @@ enum Fixture {
 
     @Test func descriptionWithURLBase() throws {
         let from = URL(string: "http://192.0.2.10:38400/description.xml")!
-        let d = try DeviceDescription.parse(Fixture.description(urlBase: "http://192.0.2.11:9000/"), fetchedFrom: from)
-        #expect(d.service("AVTransport")?.controlURL.absoluteString == "http://192.0.2.11:9000/ctl/avt")
+        let d = try DeviceDescription.parse(Fixture.description(urlBase: "http://192.0.2.10:38400/base/"), fetchedFrom: from)
+        #expect(d.service("AVTransport")?.controlURL.absoluteString == "http://192.0.2.10:38400/ctl/avt")
+        let rel = try DeviceDescription.parse(Fixture.description(urlBase: "http://192.0.2.10:38400/base/", control: "ctl/avt"), fetchedFrom: from)
+        #expect(rel.service("AVTransport")?.controlURL.absoluteString == "http://192.0.2.10:38400/base/ctl/avt")
         #expect(d.friendlyName == "Test Renderer")
     }
 
@@ -156,8 +158,8 @@ enum Fixture {
         let from = URL(string: "http://192.0.2.10:38400/description.xml")!
         let d = try DeviceDescription.parse(Fixture.description(), fetchedFrom: from)
         #expect(d.service("AVTransport")?.controlURL.absoluteString == "http://192.0.2.10:38400/ctl/avt")
-        let abs = try DeviceDescription.parse(Fixture.description(control: "http://192.0.2.99:1/c"), fetchedFrom: from)
-        #expect(abs.service("AVTransport")?.controlURL.absoluteString == "http://192.0.2.99:1/c")
+        let abs = try DeviceDescription.parse(Fixture.description(control: "http://192.0.2.10:38400/c"), fetchedFrom: from)
+        #expect(abs.service("AVTransport")?.controlURL.absoluteString == "http://192.0.2.10:38400/c")
     }
 
     @Test func embeddedDeviceServiceFound() throws {
@@ -184,5 +186,106 @@ enum Fixture {
         let r = try #require(DIDLLite.parse(Fixture.didl("<item id=\"1\" parentID=\"0\">\(res)</item>")).first?.resources.first)
         #expect(r.mime == "audio/l16")
         #expect(FormatLine.make(r) == "PCM")
+    }
+
+    // MARK: security and robustness
+
+    static let evilType = "urn:schemas-upnp-org:service:AVTransport:1\"><u:Play xmlns:u=\"urn:x"
+    static let from = URL(string: "http://192.0.2.10:38400/description.xml")!
+
+    @Test func maliciousServiceTypeIsRejected() throws {
+        let xml = Fixture.description().withServiceType(Self.evilType)
+        let d = try DeviceDescription.parse(xml, fetchedFrom: Self.from)
+        #expect(d.service("AVTransport") == nil)
+        #expect(throws: StreamerError.self) {
+            try SOAP.envelope(serviceType: Self.evilType, action: "GetTransportInfo", arguments: [("InstanceID", "0")])
+        }
+    }
+
+    @Test func serviceTypeShapes() {
+        for ok in [Fixture.avt, "urn:schemas-upnp-org:service:RenderingControl:2", "urn:x-y.z:service:A_b.c-d:10"] {
+            #expect(SOAP.isValidServiceType(ok), "\(ok)")
+        }
+        for bad in ["", "urn:a:service:B", "urn:a:device:B:1", "urn:a:service:B:1\n", "urn:a:service:B:x", "urn:a b:service:B:1",
+                    "urn:a:service:B:1:2", "urn:a:service::1", "urn:é:service:B:1"] {
+            #expect(!SOAP.isValidServiceType(bad), "\(bad)")
+        }
+    }
+
+    @Test func argumentNamesAreAllowListed() {
+        for name in ["A><u:Play", "1A", "", "A B", "A-B"] {
+            #expect(throws: StreamerError.self) { try SOAP.envelope(serviceType: Fixture.avt, action: "GetVolume", arguments: [(name, "0")]) }
+        }
+        #expect(throws: StreamerError.self) { try SOAP.envelope(serviceType: Fixture.avt, action: "Get Volume", arguments: []) }
+    }
+
+    @Test func crlfInHeaderIsRejected() async {
+        let http = StubHTTP([:])
+        let service = ServiceEndpoint(serviceType: "urn:a:service:B:1\r\nX-Evil: 1", serviceId: "", controlURL: URL(string: "http://192.0.2.10/c")!, eventSubURL: nil)
+        await #expect(throws: StreamerError.self) {
+            try await SOAPClient(http: http, trace: nil).call(.getVolume, on: service, arguments: [])
+        }
+        #expect(await http.requests.isEmpty)
+    }
+
+    @Test func crossOriginURLsAreRejected() throws {
+        func service(_ d: Data) throws -> ServiceEndpoint? { try DeviceDescription.parse(d, fetchedFrom: Self.from).service("AVTransport") }
+        #expect(try service(Fixture.description()) != nil)
+        #expect(try service(Fixture.description(urlBase: "http://192.0.2.11:38400/")) == nil)
+        #expect(try service(Fixture.description(urlBase: "http://192.0.2.10:9000/")) == nil)
+        #expect(try service(Fixture.description(control: "http://192.0.2.99:38400/c")) == nil)
+        #expect(try service(Fixture.description(control: "http://192.0.2.10:1/c")) == nil)
+        #expect(try service(Fixture.description(control: "https://192.0.2.10:38400/c")) == nil)
+        #expect(try service(Fixture.description(control: "http://192.0.2.10:38400/c", eventSub: "http://203.0.113.5:38400/e")) == nil)
+        #expect(try service(Fixture.description(control: "http://192.0.2.10:38400/c", eventSub: "http://192.0.2.10:38400/e")) != nil)
+    }
+
+    @Test func redirectsAreRefused() async {
+        let task = URLSession.shared.dataTask(with: URL(string: "http://192.0.2.10/")!)
+        let response = HTTPURLResponse(url: URL(string: "http://192.0.2.10/")!, statusCode: 302, httpVersion: nil,
+                                       headerFields: ["Location": "http://203.0.113.5/"])!
+        let followed: URLRequest?? = await withCheckedContinuation { cont in
+            NoRedirectDelegate().urlSession(URLSession.shared, task: task, willPerformHTTPRedirection: response,
+                                            newRequest: URLRequest(url: URL(string: "http://203.0.113.5/")!)) { cont.resume(returning: .some($0)) }
+        }
+        #expect(followed == .some(nil))
+    }
+
+    @Test func hmsOverflowIsNil() {
+        #expect(HMS.parse("9223372036854775807:00:00") == nil)
+        #expect(HMS.parse("100001:00:00") == nil)
+        #expect(HMS.parse("100000:00:00") == 360_000_000)
+    }
+
+    @Test func valuesAndDIDLFieldsAreTrimmed() throws {
+        let fields = try SOAP.parseResponse(Fixture.soapResponse("GetVolume", [("CurrentVolume", " 37\n")]), action: "GetVolume")
+        #expect(fields["CurrentVolume"] == "37")
+        let o = try #require(DIDLLite.parse(Fixture.didl("<item id=\"1\" parentID=\"0\"><dc:title>  Song \n</dc:title></item>")).first)
+        #expect(o.title == "Song")
+    }
+
+    @Test func missingOrEmptyTitleIsNil() {
+        #expect(DIDLLite.parse(Fixture.didl("<item id=\"1\" parentID=\"0\"><upnp:artist>A</upnp:artist></item>")).first?.title == nil)
+        #expect(DIDLLite.parse(Fixture.didl("<item id=\"1\" parentID=\"0\"><dc:title> </dc:title></item>")).first?.title == nil)
+    }
+
+    @Test func emptyArtistFallsBackToCreator() {
+        let item = "<item id=\"1\" parentID=\"0\"><upnp:artist> </upnp:artist><dc:creator>C</dc:creator></item>"
+        #expect(DIDLLite.parse(Fixture.didl(item)).first?.artist == "C")
+    }
+
+    @Test func severalResAndCDATATitle() throws {
+        let item = "<item id=\"1\" parentID=\"0\"><dc:title><![CDATA[A & <B>]]></dc:title>\(Fixture.flacRes)"
+            + "<res protocolInfo=\"http-get:*:audio/mpeg:*\">http://192.0.2.20/a.mp3</res></item>"
+        let o = try #require(DIDLLite.parse(Fixture.didl(item)).first)
+        #expect(o.title == "A & <B>")
+        #expect(o.resources.map(\.mime) == ["audio/flac", "audio/mpeg"])
+    }
+}
+
+extension Data {
+    func withServiceType(_ type: String) -> Data {
+        let escaped = SOAP.escape(type)
+        return Data(String(decoding: self, as: UTF8.self).replacingOccurrences(of: Fixture.avt, with: escaped).utf8)
     }
 }

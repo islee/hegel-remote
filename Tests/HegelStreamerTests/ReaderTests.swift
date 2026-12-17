@@ -64,14 +64,36 @@ final class TraceLog: @unchecked Sendable {
 
     @Test func faultAndHTTPStatus() async throws {
         let fault = Self.stub(extra: [Self.avtControl: (500, Fixture.faultBody)])
-        await #expect(throws: StreamerError.self) { try await RendererReader(descriptionURL: Self.descURL, http: fault).transportInfo() }
-        do { _ = try await RendererReader(descriptionURL: Self.descURL, http: fault).transportInfo() } catch let StreamerError.soapFault(f) {
-            #expect(f.upnpErrorCode == 701)
+        let expected = try #require(SOAP.parseFault(Fixture.faultBody))
+        await #expect(throws: StreamerError.soapFault(expected)) {
+            try await RendererReader(descriptionURL: Self.descURL, http: fault).transportInfo()
         }
-        let missing = Self.stub()
-        do { _ = try await RendererReader(descriptionURL: Self.descURL, http: missing).transportInfo(); Issue.record("no throw") } catch {
-            #expect(error as? StreamerError == .httpStatus(404))
+        await #expect(throws: StreamerError.httpStatus(404)) {
+            try await RendererReader(descriptionURL: Self.descURL, http: Self.stub()).transportInfo()
         }
+    }
+
+    @Test func http500WithoutFaultIsHTTPStatus() async {
+        let http = Self.stub(extra: [Self.avtControl: (500, Data("<html>boom</html>".utf8))])
+        await #expect(throws: StreamerError.httpStatus(500)) { try await RendererReader(descriptionURL: Self.descURL, http: http).transportInfo() }
+    }
+
+    @Test func http200WithFaultIsFault() async throws {
+        let http = Self.stub(extra: [Self.avtControl: (200, Fixture.faultBody)])
+        let expected = try #require(SOAP.parseFault(Fixture.faultBody))
+        await #expect(throws: StreamerError.soapFault(expected)) { try await RendererReader(descriptionURL: Self.descURL, http: http).transportInfo() }
+    }
+
+    @Test func oversizedBodiesAreRejected() async throws {
+        let big = Data(repeating: 0x20, count: maxBodyBytes + 1)
+        let soap = Self.stub(extra: [Self.avtControl: (200, big)])
+        await #expect(throws: StreamerError.bodyTooLarge) { try await RendererReader(descriptionURL: Self.descURL, http: soap).transportInfo() }
+        let desc = StubHTTP([Self.descURL.absoluteString: (200, big)])
+        await #expect(throws: StreamerError.bodyTooLarge) { try await RendererReader(descriptionURL: Self.descURL, http: desc).description() }
+        let url = URL(string: "http://192.0.2.10:7000/info")!
+        await #expect(throws: StreamerError.bodyTooLarge) { try await AirPlayInfo.fetch(url, http: StubHTTP([url.absoluteString: (200, big)])) }
+        let atCap = Self.stub(extra: [Self.avtControl: (200, Fixture.soapResponse("GetTransportInfo", [("CurrentTransportState", "PLAYING")]))])
+        #expect(try await RendererReader(descriptionURL: Self.descURL, http: atCap).transportInfo().state == .playing)
     }
 
     @Test func volumeAndActions() async throws {

@@ -24,7 +24,7 @@ public struct DIDLObject: Sendable, Equatable {
     public let parentID: String
     public let isContainer: Bool
     public let upnpClass: String
-    public let title: String
+    public let title: String?
     public let artist: String?
     public let album: String?
     public let albumArtURI: String?
@@ -42,10 +42,10 @@ public enum DIDLLite {
     }
 
     private static func object(_ node: XMLNode) -> DIDLObject {
-        func text(_ name: String) -> String? { node.childText(name) }
+        func text(_ name: String) -> String? { node.childText(name).flatMap { $0.isEmpty ? nil : $0 } }
         return DIDLObject(
             id: node.attributes["id"] ?? "", parentID: node.attributes["parentID"] ?? "", isContainer: node.name == "container",
-            upnpClass: text("class") ?? "", title: node.child("title")?.text ?? "", artist: text("artist") ?? text("creator"),
+            upnpClass: text("class") ?? "", title: text("title"), artist: text("artist") ?? text("creator"),
             album: text("album"), albumArtURI: text("albumArtURI"), trackNumber: text("originalTrackNumber").flatMap { Int($0) },
             childCount: node.attributes["childCount"].flatMap { Int($0) },
             resources: node.children.filter { $0.name == "res" }.map(resource))

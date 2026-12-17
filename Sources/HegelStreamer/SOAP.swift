@@ -18,7 +18,25 @@ public struct SOAPFault: Error, Equatable, Sendable {
 }
 
 public enum SOAP {
-    static func envelope(serviceType: String, action: String, arguments: [(String, String)]) -> Data {
+    /// `urn:<domain>:service:<name>:<version>`, ASCII only; anything else never reaches an envelope or a header.
+    static func isValidServiceType(_ s: String) -> Bool {
+        let parts = s.split(separator: ":", omittingEmptySubsequences: false)
+        guard parts.count == 5, parts[0] == "urn", parts[2] == "service" else { return false }
+        func all(_ p: Substring, _ allowed: (Unicode.Scalar) -> Bool) -> Bool { !p.isEmpty && p.unicodeScalars.allSatisfy(allowed) }
+        func alnum(_ c: Unicode.Scalar) -> Bool { ("A"..."Z").contains(c) || ("a"..."z").contains(c) || ("0"..."9").contains(c) }
+        return all(parts[1]) { alnum($0) || $0 == "." || $0 == "-" } && all(parts[3]) { alnum($0) || $0 == "_" || $0 == "." || $0 == "-" }
+            && all(parts[4]) { ("0"..."9").contains($0) }
+    }
+
+    /// `^[A-Za-z][A-Za-z0-9_]*$`: an XML element name that cannot carry markup.
+    static func isValidName(_ s: String) -> Bool {
+        guard let first = s.unicodeScalars.first, ("A"..."Z").contains(first) || ("a"..."z").contains(first) else { return false }
+        return s.unicodeScalars.allSatisfy { ("A"..."Z").contains($0) || ("a"..."z").contains($0) || ("0"..."9").contains($0) || $0 == "_" }
+    }
+
+    static func envelope(serviceType: String, action: String, arguments: [(String, String)]) throws -> Data {
+        guard isValidServiceType(serviceType) else { throw StreamerError.malformed("service type") }
+        guard isValidName(action), arguments.allSatisfy({ isValidName($0.0) }) else { throw StreamerError.malformed("action or argument name") }
         let args = arguments.map { "<\($0.0)>\(escape($0.1))</\($0.0)>" }.joined()
         let xml = "<?xml version=\"1.0\" encoding=\"utf-8\"?>"
             + "<s:Envelope xmlns:s=\"http://schemas.xmlsoap.org/soap/envelope/\" "
@@ -46,7 +64,7 @@ public enum SOAP {
     static func parseResponse(_ data: Data, action: String) throws -> [String: String] {
         guard let root = XMLNode.parse(data) else { throw StreamerError.malformed("SOAP response is not XML") }
         if let response = root.firstDescendant("\(action)Response") {
-            return Dictionary(response.children.map { ($0.name, $0.text) }, uniquingKeysWith: { first, _ in first })
+            return Dictionary(response.children.map { ($0.name, $0.text.trimmingCharacters(in: .whitespacesAndNewlines)) }, uniquingKeysWith: { first, _ in first })
         }
         if let fault = fault(in: root) { throw StreamerError.soapFault(fault) }
         throw StreamerError.malformed("no \(action)Response element")

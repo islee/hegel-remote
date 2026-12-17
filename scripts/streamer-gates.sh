@@ -32,7 +32,8 @@ need_swift_dir Sources/HegelStreamer
 need_swift_dir Sources/hegelctl
 expect_match '"GetTransportInfo" in Sources/HegelStreamer' -rn --include='*.swift' '"GetTransportInfo"' Sources/HegelStreamer
 
-# (a) ReadAction: explicit raw values, at least 3, every one Get* or Browse.
+# (a) ReadAction: every case line has an explicit raw value (an implicit one is the case name, which could be Play),
+#     at least 3, every one Get* or Browse.
 read_file=Sources/HegelStreamer/StreamerHTTP.swift
 [ -f "$read_file" ] || fail "missing $read_file"
 body=$(awk '/enum ReadAction/ { inside = 1; next } inside && /^[[:space:]]*}/ { exit } inside' "$read_file")
@@ -41,6 +42,8 @@ multi=$(printf '%s\n' "$body" | grep -E '^[[:space:]]*case[[:space:]].*,' || tru
 raws=$(printf '%s\n' "$body" \
   | grep -Eo 'case[[:space:]]+[A-Za-z0-9_]+[[:space:]]*=[[:space:]]*"[^"]*"' | grep -Eo '"[^"]*"' || true)
 n=$(printf '%s\n' "$raws" | grep -c '"' || true)
+ncase=$(printf '%s\n' "$body" | awk '/^[[:space:]]*case[[:space:]]/ { c++ } END { print c + 0 }')
+[ "$ncase" -eq "$n" ] || fail "ReadAction has $ncase case lines but $n explicit raw values (every case must be written case x = \"Name\")"
 [ "$n" -ge 3 ] || fail "ReadAction has $n explicit raw values (need >= 3, each written as case x = \"Name\")"
 bad=$(printf '%s\n' "$raws" | grep -Ev '^"(Get[A-Za-z0-9]*|Browse)"$' || true)
 [ -z "$bad" ] || fail "ReadAction raw values not Get*/Browse: $bad"
