@@ -202,7 +202,7 @@ import Testing
     }
 
     @Test func followsAtPlayingWaitsOutTransition() async throws {
-        let rig = try await makeRig { $0.volumeMode = .followsAtPlaying; $0.playingDelay = 0.5 }
+        let rig = try await makeRig { $0.volumeMode = .followsAtPlaying; $0.playingDelay = 1 }
         defer { rig.stop() }
         try await rig.setVolume(40)
         try await rig.setURI()
@@ -218,15 +218,44 @@ import Testing
     }
 
     @Test func followsAtPlayingStopDuringTransitionNeverMoves() async throws {
-        let rig = try await makeRig { $0.volumeMode = .followsAtPlaying; $0.playingDelay = 0.3 }
+        let rig = try await makeRig { $0.volumeMode = .followsAtPlaying; $0.playingDelay = 1 }
         defer { rig.stop() }
         try await rig.setVolume(40)
         try await rig.setURI()
         _ = try await rig.play()
         _ = try await rig.post("AVTransport", "Stop", [("InstanceID", "0")])
-        try await Task.sleep(for: .milliseconds(600))
+        try await Task.sleep(for: .milliseconds(1500))
         #expect(rig.renderer.transportState == "STOPPED")
         #expect(rig.amp.snapshot.volume == 33)
+    }
+
+    @Test func followsAtPlayingSecondPlayRestartsTransition() async throws {
+        let rig = try await makeRig { $0.volumeMode = .followsAtPlaying; $0.playingDelay = 1 }
+        defer { rig.stop() }
+        try await rig.setVolume(40)
+        try await rig.setURI()
+        _ = try await rig.play()
+        try await Task.sleep(for: .milliseconds(500))
+        _ = try await rig.play()
+        try await Task.sleep(for: .milliseconds(700))
+        #expect(rig.amp.snapshot.volume == 33)
+        #expect(await eventually(.seconds(3)) { rig.amp.snapshot.volume == 40 })
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(count(rig.events, .amp, .changed, prefix: "streamer") == 1)
+    }
+
+    @Test func followsAtPlayingMovesAgainOnResume() async throws {
+        let rig = try await makeRig { $0.volumeMode = .followsAtPlaying }
+        defer { rig.stop() }
+        try await rig.setVolume(40)
+        try await rig.setURI()
+        _ = try await rig.play()
+        #expect(rig.amp.snapshot.volume == 40)
+        _ = try await rig.post("AVTransport", "Pause", [("InstanceID", "0")])
+        rig.amp.frontPanel(volume: 25)
+        _ = try await rig.play()
+        #expect(rig.amp.snapshot.volume == 40)
+        #expect(count(rig.events, .amp, .changed, prefix: "streamer") == 2)
     }
 
     @Test func followsAtPlayingOnSetURIStart() async throws {

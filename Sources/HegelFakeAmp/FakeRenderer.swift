@@ -103,6 +103,7 @@ public final class FakeRenderer: @unchecked Sendable {
 
     public func stop() {
         clock?.cancel()
+        locked { playGeneration += 1 }
         amp?.setPacketObserver(nil)
         listener.stop()
     }
@@ -139,6 +140,8 @@ public final class FakeRenderer: @unchecked Sendable {
         events.append(.renderer, .changed, "state \(state)")
     }
 
+    /// Moves the amp to the UPnP volume (plus offset) as it is now, not as it was at the trigger. Not atomic with the
+    /// trigger: a Stop that lands after a delayed PLAYING and before this call still sees the amp move.
     private func moveAmp() {
         guard let amp else { return }
         amp.streamerSetVolume(min(100, max(0, upnpVolume + options.volumeOffset)))
