@@ -179,6 +179,8 @@ import Testing
         request.setValue("\"\(service.serviceType)#GetMediaInfo\"", forHTTPHeaderField: "SOAPACTION")
         request.httpBody = Data(Self.envelope("Play", Self.playArgs, service: service.serviceType).utf8)
         let before = renderer.transportState
+        func receivedCount() -> Int { renderer.events.entries.filter { $0.source == .renderer && $0.kind == .received }.count }
+        let receivedBefore = receivedCount()
         let senders: [any StreamerHTTP] = [URLSessionHTTPClient(timeout: 3), URLSessionStreamerHTTP(timeout: 3)]
         for http in senders {
             do {
@@ -188,7 +190,7 @@ import Testing
                 #expect(error as? EgressRefusal == .bodyNotCanonical)
             }
         }
-        #expect(renderer.events.index(.renderer, .received, prefix: "Play") == nil)
+        #expect(receivedCount() == receivedBefore)
         #expect(renderer.transportState == before)
     }
 
@@ -197,14 +199,13 @@ import Testing
         defer { server.stop() }
         let (controller, defaults, suite) = makeController(ampHost: "127.0.0.1", http: URLSessionHTTPClient(timeout: 3))
         defer { defaults.removePersistentDomain(forName: suite) }
-        let button = CustomButton(label: "x", actions: [.amp(.setVolume(10)), .http(HTTPRequestSpec(method: "POST", url: "\(server.baseURL)/hook"))])
-        controller.run(button)
-        #expect(await waitUntil { controller.lastError != nil })
-        #expect(controller.lastError == Self.ampRefusal)
+        controller.run(CustomButton(label: "x", actions: [.http(HTTPRequestSpec(method: "POST", url: "\(server.baseURL)/hook"))]))
+        try await Task.sleep(for: .milliseconds(500))
         #expect(server.received.isEmpty)
+        #expect(controller.lastError == Self.ampRefusal)
         controller.lastError = nil
         controller.run(CustomButton(label: "y", actions: [.http(HTTPRequestSpec(method: "POST", url: "http://127.0.0.1:38400/ctl"))]))
-        #expect(await waitUntil { controller.lastError != nil })
+        try await Task.sleep(for: .milliseconds(500))
         #expect(controller.lastError == Self.ampRefusal)
     }
 

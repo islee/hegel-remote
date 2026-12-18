@@ -35,7 +35,7 @@ final class NoRedirectDelegate: NSObject, URLSessionTaskDelegate, Sendable {
 }
 
 public struct URLSessionStreamerHTTP: StreamerHTTP {
-    let session: URLSession
+    private let session: URLSession
 
     public init(timeout: TimeInterval = 5) {
         let config = URLSessionConfiguration.ephemeral

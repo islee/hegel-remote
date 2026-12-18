@@ -24,7 +24,7 @@ private final class RefuseRedirects: NSObject, URLSessionTaskDelegate, Sendable 
 }
 
 public struct URLSessionHTTPClient: HTTPClient {
-    let session: URLSession
+    private let session: URLSession
 
     public init(timeout: TimeInterval = 5) {
         let config = URLSessionConfiguration.ephemeral
