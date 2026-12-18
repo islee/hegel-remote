@@ -139,6 +139,8 @@ feeds the current input, via a per-input `PlaybackTarget` and a driver per kind:
   detected (owner-accepted residual).
 
 ### Streamer play guard (`Sources/HegelRemoteCore/Streamer/`)
+The directory's own README holds the permit, the single writer, the latch and the gotchas; this section holds the
+sequence.
 A Play on the amp's own renderer may set the amp to a stale UPnP volume (38 vs 25 observed), so every app-issued Play
 (push, resume, advance) runs one sequence in one actor, `PlayGuard` (owned by `AmpController`, one per process):
 
