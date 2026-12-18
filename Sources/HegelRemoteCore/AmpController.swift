@@ -315,6 +315,10 @@ public final class AmpController {
 
     public func run(_ button: CustomButton) {
         let ampHost = settings.ampAddress?.host
+        if let refusal = CustomButtonRunner.refusal(for: button, ampHost: ampHost) {
+            report(refusal)
+            return
+        }
         let client = self.client
         let http = self.http
         let ampActions = button.actions.compactMap { action -> AmpAction? in

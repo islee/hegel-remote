@@ -46,16 +46,21 @@ public enum CustomButtonError: Error, Equatable, Sendable {
 }
 
 public enum CustomButtonRunner {
-    /// Runs the button's actions in order. `amp` may be nil when no connection exists; an amp action then fails
-    /// and stops the sequence. HTTP actions need no amp. If any HTTP action is addressed to `ampHost` (the configured
-    /// amp's host; nil when none is configured), throws `HTTPRequestRefusal.ampHost` before running any action.
-    public static func run(_ button: CustomButton, amp: (any AmpCommanding)?, ampHost: String?, http: any HTTPClient) async throws {
-        if let ampHost, button.actions.contains(where: { action in
+    /// The refusal for `button` before anything runs: `.ampHost` when any HTTP action is addressed to `ampHost` (the
+    /// configured amp's host; nil when none is configured), else nil. The one implementation of that rule; `run`
+    /// applies it, and `AmpController.run` asks it before noting the button's volume change to the play guard.
+    public static func refusal(for button: CustomButton, ampHost: String?) -> HTTPRequestRefusal? {
+        guard let ampHost, button.actions.contains(where: { action in
             if case .http(let spec) = action { return spec.isAddressed(toHost: ampHost) }
             return false
-        }) {
-            throw HTTPRequestRefusal.ampHost
-        }
+        }) else { return nil }
+        return .ampHost
+    }
+
+    /// Runs the button's actions in order. `amp` may be nil when no connection exists; an amp action then fails
+    /// and stops the sequence. HTTP actions need no amp. Throws `refusal(for:ampHost:)` before running any action.
+    public static func run(_ button: CustomButton, amp: (any AmpCommanding)?, ampHost: String?, http: any HTTPClient) async throws {
+        if let refusal = refusal(for: button, ampHost: ampHost) { throw refusal }
         for action in button.actions {
             switch action {
             case .amp(let ampAction):

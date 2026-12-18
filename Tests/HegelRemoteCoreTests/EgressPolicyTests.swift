@@ -259,6 +259,19 @@ import Testing
         #expect(controller.lastError == Self.ampRefusal)
     }
 
+    @Test func refusedVolumeButtonIsRefusedBeforeAnyTask() async throws {
+        let (controller, defaults, suite) = makeController(ampHost: "127.0.0.1", http: URLSessionHTTPClient(timeout: 3))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        controller.run(CustomButton(label: "x", actions: [
+            .amp(.setVolume(60)), .http(HTTPRequestSpec(method: "POST", url: "http://127.0.0.1:9/hook")),
+        ]))
+        #expect(controller.lastError == Self.ampRefusal)
+        #expect(CustomButtonRunner.refusal(for: CustomButton(label: "y", actions: [.amp(.setVolume(60))]), ampHost: "127.0.0.1") == nil)
+        #expect(CustomButtonRunner.refusal(for: CustomButton(label: "z", actions: [
+            .http(HTTPRequestSpec(method: "POST", url: "http://127.0.0.1:9/hook")),
+        ]), ampHost: nil) == nil)
+    }
+
     @Test func customButtonElsewhereRuns() async throws {
         let server = try await FakeHTTPServer.start()
         defer { server.stop() }
