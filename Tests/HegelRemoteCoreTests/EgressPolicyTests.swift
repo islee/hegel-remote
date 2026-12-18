@@ -86,7 +86,9 @@ import Testing
     @Test func rendererReadsPassThroughBothSenders() async throws {
         let amp = try await FakeAmp.start()
         defer { amp.stop() }
-        let renderer = try await FakeRenderer.start(amp: amp)
+        var options = FakeRenderer.Options()
+        options.declaredWrites = []
+        let renderer = try await FakeRenderer.start(amp: amp, options: options)
         defer { renderer.stop() }
         let senders: [any StreamerHTTP] = [URLSessionHTTPClient(timeout: 3), URLSessionStreamerHTTP(timeout: 3)]
         for http in senders {
@@ -100,6 +102,7 @@ import Testing
             _ = try await reader.protocolInfoSink()
             _ = try await reader.currentTransportActions()
         }
+        #expect(renderer.undeclared.isEmpty)
     }
 
     @Test func readHeaderOverWriteBodyRefused() {
@@ -171,7 +174,9 @@ import Testing
     @Test func sendersRefuseBeforeAnyByte() async throws {
         let amp = try await FakeAmp.start()
         defer { amp.stop() }
-        let renderer = try await FakeRenderer.start(amp: amp)
+        var options = FakeRenderer.Options()
+        options.declaredWrites = []
+        let renderer = try await FakeRenderer.start(amp: amp, options: options)
         defer { renderer.stop() }
         let service = try #require(try await RendererReader(descriptionURL: renderer.descriptionURL).description().service("AVTransport"))
         var request = URLRequest(url: service.controlURL)
@@ -192,6 +197,7 @@ import Testing
         }
         #expect(receivedCount() == receivedBefore)
         #expect(renderer.transportState == before)
+        #expect(renderer.undeclared.isEmpty)
     }
 
     @Test func smuggledBodyRefused() async throws {
