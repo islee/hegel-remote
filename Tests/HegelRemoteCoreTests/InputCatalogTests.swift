@@ -151,11 +151,14 @@ private enum OldTarget: Codable, Equatable {
 
     @Test func unknownChoiceKeepsTheInput() throws {
         let json = #"""
-        [{"number":12,"name":"Streamer","isEnabled":false,"playback":{"choice":"target","target":{"ampStreamer":{"descriptionURL":"http://192.0.2.10:38400/description.xml"}}}},
+        [{"number":12,"name":"Streamer","isEnabled":false,"playback":{"choice":"target","target":{"futureKind":{"x":1}}}},
          {"number":5,"isEnabled":true,"playback":{"choice":"later"}}]
         """#
         let decoded = try JSONDecoder().decode([InputSetting].self, from: Data(json.utf8))
         #expect(decoded.map(\.number) == [12, 5])
+        let bare = #"{"ampStreamer":{"descriptionURL":"http://192.0.2.10:38400/description.xml"}}"#
+        #expect(try JSONDecoder().decode(PlaybackTarget.self, from: Data(bare.utf8))
+            == .ampStreamer(descriptionURL: "http://192.0.2.10:38400/description.xml", airPlayInfoURL: nil))
         #expect(decoded[0].name == "Streamer" && decoded[0].isEnabled == false && decoded[0].playback == .automatic)
         #expect(decoded[1].playback == .automatic)
     }
@@ -167,6 +170,8 @@ private enum OldTarget: Codable, Equatable {
             switch kind {
             case .plexamp: sample = Self.plexamp
             case .macMediaKeys: sample = .macMediaKeys
+            case .ampStreamer:
+                sample = .ampStreamer(descriptionURL: "http://192.0.2.10:38400/description.xml", airPlayInfoURL: nil)
             }
             let data = try JSONEncoder().encode(InputSetting(number: 1, playback: .target(sample)))
             let object = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
@@ -196,5 +201,73 @@ private enum OldTarget: Codable, Equatable {
         #expect(form.choice == .target(.plexamp(host: "192.0.2.187", port: 32500)))
         form.tag = "bogus"
         #expect(form.choice == .automatic)
+    }
+
+    static let h590Streamer = PlaybackTarget.ampStreamer(
+        descriptionURL: "http://192.0.2.10:38400/description.xml", airPlayInfoURL: "http://192.0.2.10:7000/info")
+
+    @Test func streamerSpecInputIsNetwork() throws {
+        for row in ModelCapabilities.all {
+            guard let streamer = row.streamer else { continue }
+            #expect(streamer.input == row.model.inputNumber(named: "Network"), "\(row.modelID)")
+        }
+        #expect(ModelCapabilities.capabilities(for: "h590").streamer?.input == 12)
+    }
+
+    @Test func automaticResolvesTheAmpStreamer() {
+        let h590 = ModelCapabilities.capabilities(for: "h590")
+        #expect(h590.automaticTarget(input: 12, ampHost: "192.0.2.10") == Self.h590Streamer)
+        #expect(h590.automaticTarget(input: 12, ampHost: "amp.local") == .ampStreamer(
+            descriptionURL: "http://amp.local:38400/description.xml", airPlayInfoURL: "http://amp.local:7000/info"))
+    }
+
+    @Test func automaticOmitsInfoOnLoopback() {
+        let h590 = ModelCapabilities.capabilities(for: "h590")
+        let hosts = ["127.0.0.1", "localhost", "::1", "0.0.0.0", "localhost.", "::ffff:127.0.0.1", "[::ffff:127.0.0.1]",
+                     "0:0:0:0:0:0:0:1", "0000:0000:0000:0000:0000:0000:0000:0001", "::0001", "127.1.2.3"]
+        for host in hosts {
+            let bare = host.trimmingCharacters(in: CharacterSet(charactersIn: "[]"))
+            let shown = bare.contains(":") ? "[\(bare)]" : bare
+            #expect(h590.automaticTarget(input: 12, ampHost: host)
+                == .ampStreamer(descriptionURL: "http://\(shown):38400/description.xml", airPlayInfoURL: nil), "\(host)")
+        }
+        for host in ["192.0.2.10", "::ffff:192.0.2.10", "2001:db8::1", "127.evil.example"] {
+            guard case .ampStreamer(_, let info)? = h590.automaticTarget(input: 12, ampHost: host) else {
+                Issue.record("no target for \(host)")
+                continue
+            }
+            #expect(info != nil, "\(host)")
+        }
+    }
+
+    @Test func automaticIsNilWithoutAStreamer() {
+        let h590 = ModelCapabilities.capabilities(for: "h590")
+        #expect(h590.automaticTarget(input: 1, ampHost: "192.0.2.10") == nil)
+        #expect(h590.automaticTarget(input: 12, ampHost: nil) == nil)
+        #expect(h590.automaticTarget(input: 12, ampHost: "  ") == nil)
+        for row in ModelCapabilities.all where row.streamer == nil {
+            let network = row.model.inputNumber(named: "Network") ?? 12
+            #expect(row.automaticTarget(input: network, ampHost: "192.0.2.10") == nil, "\(row.modelID)")
+        }
+        let x = Self.h590Streamer
+        #expect(PlaybackChoice.noTarget.resolved(automatic: x) == nil)
+        #expect(PlaybackChoice.target(Self.plexamp).resolved(automatic: x) == Self.plexamp)
+        #expect(PlaybackChoice.automatic.resolved(automatic: x) == x)
+    }
+
+    @Test func ampStreamerFormMapsToChoice() {
+        let d = "http://192.0.2.10:38400/description.xml"
+        for info in [nil, "http://192.0.2.10:7000/info"] {
+            let c = PlaybackChoice.target(.ampStreamer(descriptionURL: d, airPlayInfoURL: info))
+            #expect(PlaybackChoiceForm(c).choice == c)
+        }
+        var form = PlaybackChoiceForm(.target(.ampStreamer(descriptionURL: d, airPlayInfoURL: nil)))
+        form.descriptionURL = "  "
+        #expect(form.choice == .noTarget)
+        form.descriptionURL = "ftp://192.0.2.10/x"
+        #expect(form.choice == .noTarget)
+        form.descriptionURL = d
+        form.airPlayInfoURL = "x y"
+        #expect(form.choice == .target(.ampStreamer(descriptionURL: d, airPlayInfoURL: nil)))
     }
 }

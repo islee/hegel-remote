@@ -6,7 +6,8 @@
 //   properties; nothing here imports SwiftUI, so the same object can back widgets or a Watch app later.
 // Context: `AmpClient` reconnects by itself with backoff and re-queries state; the controller only maps its
 //   connection events to a `Phase` the UI can show. On iOS the connection is dropped on background and reopened
-//   on foreground (a suspended socket is not trustworthy). The amp broadcasts every change, so state shown here
+//   on foreground (a suspended socket is not trustworthy); playback polling stops when the app disconnects (iOS
+//   background) and resumes on reconnect, and the last playback state is dropped with it. The amp broadcasts every change, so state shown here
 //   follows the front panel and other apps too.
 // Dependencies: HegelProtocol, HegelClient, HegelStreamer (StreamerError text), SettingsStore, AmpActions, Playback, CustomButton.
 import Foundation
@@ -69,12 +70,16 @@ public final class AmpController {
 
     /// Driver for the current input's playback target. Re-resolved on input change and `settingsDidChange()`.
     public private(set) var playbackDriver: any PlaybackDriver = UnavailablePlaybackDriver(reason: PlaybackDrivers.noTargetReason)
-    private var playbackDriverTarget: PlaybackTarget?
+    /// The resolved target driving the row: `.automatic` resolved with the model's streamer row and the amp's host.
+    public private(set) var playbackTarget: PlaybackTarget?
 
     public var playbackUnavailableReason: String? { playbackDriver.unavailableReason }
 
     /// The buttons the playback row may show.
     public var playbackCommands: [PlaybackCommand] { PlaybackDrivers.rowCommands(driver: playbackDriver, state: playbackState) }
+
+    /// The now-playing card's text; nil when there is nothing to show.
+    public var nowPlaying: NowPlayingLines? { NowPlayingLines(playbackState) }
 
     /// Call after the user edited inputs or playback targets in settings.
     public func settingsDidChange() {
@@ -82,10 +87,12 @@ public final class AmpController {
     }
 
     private func updatePlaybackDriver(force: Bool = false) {
-        let target = currentInput?.playbackTarget
-        guard force || target != playbackDriverTarget else { return }
-        if target != playbackDriverTarget { playbackState = nil }
-        playbackDriverTarget = target
+        let target = currentInput.flatMap {
+            $0.playback.resolved(automatic: capabilities.automaticTarget(input: $0.number, ampHost: settings.ampAddress?.host))
+        }
+        guard force || target != playbackTarget else { return }
+        if target != playbackTarget { playbackState = nil }
+        playbackTarget = target
         playbackDriver = PlaybackDrivers.make(
             target, context: PlaybackContext(http: http, clientID: settings.plexClientID, ampAddress: settings.ampAddress))
         restartPlaybackPolling(for: playbackDriver)
@@ -117,6 +124,7 @@ public final class AmpController {
         volumeFlushTask?.cancel()
         volumeFlushTask = nil
         stopPlaybackPolling()
+        playbackState = nil
         if let c = client { Task { await c.disconnect() } }
         client = nil
         pendingVolume = nil
@@ -148,6 +156,7 @@ public final class AmpController {
             case .ready:
                 phase = .connected
                 updatePlaybackDriver()
+                if playbackPollTask == nil, playbackDriver.reportsState { restartPlaybackPolling(for: playbackDriver) }
             case .waiting(let detail):
                 phase = .unreachable(detail)
             case .failed(let reason):
@@ -223,6 +232,7 @@ public final class AmpController {
     // MARK: Playback
 
     public func playback(_ command: PlaybackCommand) {
+        guard playbackCommands.contains(command) else { lastError = PlaybackDrivers.commandNotInRowReason; return }
         let driver = playbackDriver
         Task { [weak self] in
             do {
