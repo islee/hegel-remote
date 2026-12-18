@@ -101,7 +101,8 @@ feeds the current input, via a per-input `PlaybackTarget` and a driver per kind:
   against the owner's Plexamp headless; the command endpoints and the `X-Plex-*` headers are unverified on the
   real player (tested against a fake HTTP server only).
 - `MacMediaKeysDriver` (macOS only): posts system media-key events; drives whatever owns Now Playing. No state.
-- `StreamerDriver` (`.ampStreamer`): read-only observer of the amp's own UPnP renderer. It reads through HegelStreamer's
+- `StreamerDriver` (`.ampStreamer`): read-only observer of a UPnP renderer: the amp's own by default (Automatic), or
+  any renderer the user gives by its description URL. It reads through HegelStreamer's
   `RendererReader` and `AirPlayInfo.fetch`, which can send no write; it exposes no commands and `send` throws. Poll
   precedence: active UPnP (playing, transitioning, paused), then the AirPlay hint (`/info` status bit 0x800), then a
   stopped UPnP item, then idle. UPnP comes first because the bit has been seen set while the transport read

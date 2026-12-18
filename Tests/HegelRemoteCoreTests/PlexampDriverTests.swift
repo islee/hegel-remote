@@ -85,6 +85,7 @@ import Testing
         let d = PlaybackDrivers.make(.macMediaKeys, context: PlaybackContext(http: http, clientID: "c"))
         #if os(macOS)
         #expect(d.unavailableReason == nil)
+        #expect(PlaybackTarget.Kind.availableHere == [.plexamp, .macMediaKeys, .ampStreamer])
         #else
         #expect(d.unavailableReason?.contains("Mac") == true)
         #expect(PlaybackTarget.Kind.availableHere == [.plexamp, .ampStreamer])

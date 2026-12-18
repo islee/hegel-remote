@@ -24,7 +24,8 @@ public enum PlaybackTarget: Hashable, Sendable, Codable {
     case plexamp(host: String, port: Int)
     /// The Mac's own media keys; drives whatever app has the Now Playing session. macOS only.
     case macMediaKeys
-    /// The amp's own UPnP renderer, read-only (`StreamerDriver`): nothing is sent to it. `airPlayInfoURL` is the
+    /// A UPnP renderer, read-only (`StreamerDriver`): the amp's own by default (Automatic), or any renderer given by
+    /// its description URL; nothing is sent to it. `airPlayInfoURL` is the
     /// AirPlay `/info` that carries the session hint; nil where it must not be read.
     case ampStreamer(descriptionURL: String, airPlayInfoURL: String?)
 
