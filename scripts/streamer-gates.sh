@@ -1,12 +1,14 @@
 #!/usr/bin/env bash
-# streamer-gates.sh: static gates for the UPnP streamer code (G-RO: the read-only target and the CLI send no write
-#   and, from WS3b, Core and the apps (which now read the renderer)).
+# streamer-gates.sh: static gates for the UPnP streamer code (G-RO: the read-only target, the CLI, every target the
+#   apps link and the apps send no UPnP write).
 #
 # Purpose: HegelStreamer is linked by hegelctl, which is run against the real amplifier; nothing in either may be able to
 #   send a UPnP write. The type-level guarantee is the closed internal `ReadAction` enum; this script checks it and
 #   backs it with a denylist. Run by scripts/verify.sh; exit 0 only when every gate passes.
 # Context: every grep's status is captured: 1 = no match (clean), 0 = match (violation), anything else = gate failure.
-#   Each gate checks that its scan directories exist and hold Swift files, and runs a positive control in the real tree.
+#   Each gate checks that its scan directories exist and hold Swift files, and runs a positive control (in the real
+#   tree, or inline where the tree has no instance). ReadAction's raw values are also asserted by a unit test over
+#   `ReadAction.allCases` (HegelStreamerTests), which no source layout can fool.
 #   The denylist is a backstop, not a proof: a write name built by concatenation, an implicit enum raw value outside
 #   ReadAction or a multi-line literal passes it (a runtime guard is issue #33).
 set -euo pipefail
@@ -29,9 +31,12 @@ expect_match() {  # <what> <grep args...>
 }
 
 NAMES='(Play|Pause|Stop|Seek|Next|Previous|Record|SetAVTransportURI|SetNextAVTransportURI|SetPlayMode|SetRecordQualityMode|SetVolume|SetVolumeDB|SetMute|SetLoudness|SelectPreset|CreateObject|DestroyObject|UpdateObject|ImportResource|ExportResource|DeleteResource|StopTransferResource|CreateReference|PrepareForConnection|ConnectionComplete|X_[A-Za-z0-9_]+)'
-# A write name as a whole literal ("SetVolume"), or inside one after '#', ':' or '<u:' ("...AVTransport:1#Play",
-# "<u:SetVolume xmlns:u=...">), ending at a non-identifier character.
-WRITES="\"$NAMES\"|\"[^\"]*[#:]$NAMES([^A-Za-z0-9_]|\")"
+# A write name as a whole literal ("SetVolume"), or inside one after '#', ':' or '<' ("...AVTransport:1#Play",
+# "<u:SetVolume xmlns:u=...", "<SetVolume xmlns=...") ending at a non-identifier character, or any Set* action
+# there (services and versions the list does not name).
+WRITES="\"$NAMES\"|\"[^\"]*[#:<]$NAMES([^A-Za-z0-9_]|\")|\"[^\"]*[#:<]Set[A-Z]"
+# A Unicode escape of an ASCII letter spells a write name with no literal to match ("\u{53}etVolume").
+ESCAPED_ASCII='\\u\{0*(4[1-9A-Fa-f]|5[0-9Aa]|6[1-9A-Fa-f]|7[0-9Aa])\}'
 
 # --- G-RO -------------------------------------------------------------------------------------------------------
 need_swift_dir Sources/HegelStreamer
@@ -58,6 +63,7 @@ bad=$(printf '%s\n' "$raws" | grep -Ev '^"(Get[A-Za-z0-9]*|Browse)"$' || true)
 
 # (b) denylist backstop over the read-only target and the CLI.
 expect_no_match 'write action name in HegelStreamer or hegelctl' -rnE --include='*.swift' "$WRITES" Sources/HegelStreamer Sources/hegelctl
+expect_no_match 'Unicode-escaped ASCII letter in HegelStreamer or hegelctl' -rnE --include='*.swift' "$ESCAPED_ASCII" Sources/HegelStreamer Sources/hegelctl
 
 # (c) the CLI calls reader methods only: no SOAP codec, raw HTTP or URLSession of its own.
 expect_match 'perform( in Sources/HegelStreamer (control for the CLI pattern)' -rnE --include='*.swift' '\.perform\(' Sources/HegelStreamer
@@ -73,7 +79,13 @@ for d in $APP_SIDE Sources/HegelRemoteCore/Playback App/Views; do need_swift_dir
 expect_match 'write name in Sources/HegelFakeAmp (control for the app-side denylist)' -rnE --include='*.swift' "$WRITES" Sources/HegelFakeAmp
 expect_match 'embedded write name control' -E "$WRITES" <<< 'x = "urn:schemas-upnp-org:service:AVTransport:1#SetVolume"'
 expect_match 'element write name control' -E "$WRITES" <<< 'x = "<u:Play xmlns:u=\"urn\">"'
+expect_match 'default-namespace element control' -E "$WRITES" <<< 'x = "<SetVolume xmlns=\"urn\">"'
+expect_match 'unlisted Set* action control' -E "$WRITES" <<< 'x = "urn:schemas-upnp-org:service:RenderingControl:2#SetStateVariables"'
+expect_match 'Unicode-escape control' -E "$ESCAPED_ASCII" <<< 'x = "\u{53}etVolume"'
 expect_no_match 'write action name in an app-linked target or App' -rnE --include='*.swift' "$WRITES" $APP_SIDE
+expect_no_match 'Unicode-escaped ASCII letter in an app-linked target or App' -rnE --include='*.swift' "$ESCAPED_ASCII" $APP_SIDE
+nonswift=$(find $APP_SIDE Sources/HegelStreamer -type f \( -name '*.m' -o -name '*.mm' -o -name '*.c' -o -name '*.cc' -o -name '*.cpp' -o -name '*.h' -o -name '*.s' \) || true)
+[ -z "$nonswift" ] || fail "non-Swift source in an app-linked target (the denylist scans Swift only): $nonswift"
 expect_match 'SOAPACTION in Sources/HegelStreamer (control for the SOAP pattern)' -rniE --include='*.swift' 'soapaction' Sources/HegelStreamer
 expect_no_match 'an app-linked target or App composes SOAP itself' -rniE --include='*.swift' 'SOAP\.|SOAPClient|soapaction' $APP_SIDE
 echo "streamer-gates: G-RO app side ok (HegelProtocol, HegelClient, HegelDiscovery, HegelRemoteCore, App)"
