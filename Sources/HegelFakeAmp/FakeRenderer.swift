@@ -1,8 +1,9 @@
 // FakeRenderer.swift: a loopback UPnP MediaRenderer standing in for the H590's streamer, for tests and `fakeamp --renderer`.
 //
 // Purpose: answers the description, the AVTransport / RenderingControl / ConnectionManager actions the app will use, and
-//   the AirPlay `/info` plist, and moves `FakeAmp`'s volume the way the H590 might (four volume modes, because the real
-//   behaviour is unmeasured), all logged to the shared `EventLog` so tests assert on cross-device order.
+//   the AirPlay `/info` plist, and moves `FakeAmp`'s volume the way the H590 might (five volume modes, because the real
+//   behaviour is unmeasured: at the Play request, on reaching PLAYING, at SetVolume, or when the amp selects the streamer
+//   input, from a packet or the front panel), all logged to the shared `EventLog` so tests assert on cross-device order.
 // Context: development only; Apple-only. Never imports HegelStreamer: requests are read with a private XML parser and
 //   replies come from the literal templates below, so a test that reads the fake through `RendererReader` checks two
 //   independent codecs. `/info` is served on this renderer's own port, never 7000 (on a Mac, 7000 is the Mac's own
@@ -12,7 +13,7 @@
 import Foundation
 
 public final class FakeRenderer: @unchecked Sendable {
-    public enum VolumeMode: String, Sendable, CaseIterable { case inert, followsAtPlay, followsAtSet, followsAtInputSelect }
+    public enum VolumeMode: String, Sendable, CaseIterable { case inert, followsAtPlay, followsAtPlaying, followsAtSet, followsAtInputSelect }
 
     public struct Options: Sendable {
         public var volumeMode: VolumeMode = .inert
@@ -102,6 +103,7 @@ public final class FakeRenderer: @unchecked Sendable {
 
     public func stop() {
         clock?.cancel()
+        locked { playGeneration += 1 }
         amp?.setPacketObserver(nil)
         listener.stop()
     }
@@ -138,6 +140,8 @@ public final class FakeRenderer: @unchecked Sendable {
         events.append(.renderer, .changed, "state \(state)")
     }
 
+    /// Moves the amp to the UPnP volume (plus offset) as it is now, not as it was at the trigger. Not atomic with the
+    /// trigger: a Stop that lands after a delayed PLAYING and before this call still sees the amp move.
     private func moveAmp() {
         guard let amp else { return }
         amp.streamerSetVolume(min(100, max(0, upnpVolume + options.volumeOffset)))
@@ -221,7 +225,7 @@ public final class FakeRenderer: @unchecked Sendable {
             position = 0
             events.append(.renderer, .changed, "uri \(uri)")
             setState(options.startsOnSetURI ? "PLAYING" : "STOPPED")
-            if options.startsOnSetURI, options.volumeMode == .followsAtPlay { ampMove = true }
+            if options.startsOnSetURI, [.followsAtPlay, .followsAtPlaying].contains(options.volumeMode) { ampMove = true }
             return .reply([])
         case ("AVTransport", "Play"):
             guard hasURI else { return .fault(701) }
@@ -230,12 +234,18 @@ public final class FakeRenderer: @unchecked Sendable {
                 playGeneration += 1
                 let generation = playGeneration
                 DispatchQueue.global().asyncAfter(deadline: .now() + options.playingDelay) { [weak self] in
-                    self?.locked {
-                        if self?.transport == "TRANSITIONING", self?.playGeneration == generation { self?.setState("PLAYING") }
+                    guard let self else { return }
+                    let reached = locked {
+                        guard transport == "TRANSITIONING", playGeneration == generation else { return false }
+                        setState("PLAYING")
+                        return true
                     }
+                    // CRITICAL: the amp moves after the lock is released (moveAmp calls into FakeAmp).
+                    if reached, options.volumeMode == .followsAtPlaying { moveAmp() }
                 }
             } else {
                 setState("PLAYING")
+                if options.volumeMode == .followsAtPlaying { ampMove = true }
             }
             if options.volumeMode == .followsAtPlay { ampMove = true }
             return .reply([])
