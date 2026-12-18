@@ -16,7 +16,9 @@ plus Siri / Shortcuts. Built around the H590.
 - Power, volume (iPod-style click wheel or a slider), Vol −/+, mute, input selection. Live state: the amp
   broadcasts every change (front panel, RC8, other apps), so the readout follows them.
 - Inputs can be renamed and disabled; each can be mapped to a **playback target** for the Prev / Play / Next row
-  (Plexamp's player API, or the Mac's media keys). The Hegel protocol itself has no transport commands.
+  (Plexamp's player API, or the Mac's media keys). The Hegel protocol itself has no transport commands. The Network
+  input shows what the amp's streamer plays over UPnP (title, artist, format, position; read-only, no buttons) and an
+  "AirPlay in use (hint)" chip.
 - Custom buttons: a label plus an ordered list of actions (amp commands, HTTP requests for e.g. Home Assistant).
 - Skins are data (Silver, Black, OLED built in; paste your own JSON in Settings). The skin follows the system
   theme: Settings > Appearance is System / Light / Dark, with a **light skin** and a **dark skin** (defaults Silver
@@ -142,7 +144,9 @@ Docs/                             protocol.md, architecture.md, design/canvas (c
   elsewhere is fine.
 - **Mac media keys do nothing**: macOS may require Accessibility access for hegel-remote before posted key events
   reach other apps (System Settings → Privacy & Security → Accessibility).
-- **Plexamp row disabled**: map the input to Plexamp in Settings → Inputs → the input → Playback target.
+- **No Prev / Play / Next buttons**: map the input to Plexamp (or the Mac media keys) in Settings → Inputs → the input → Playback target.
+- **AirPlay hint while nothing plays**: the chip reads a status bit of the amp's AirPlay receiver that is not a
+  guarantee (Docs/capabilities.md 3.3).
 - **Siri does not know the phrases**: launch the app once after installing; say the phrase with "in hegel-remote".
 
 ## Licence

@@ -7,7 +7,8 @@ Sources/HegelRemoteCore/   the apps' logic layer, a SwiftPM library, no SwiftUI:
                            InputCatalog, AmpActions, CustomButton, Playback/ (driver protocol + drivers),
                            ModelCapabilities, WheelDetentTracker, ReadoutText, FontRegistry
 Tests/HegelRemoteCoreTests/ its unit tests (`swift test` on macOS; the same files as a non-hosted simulator bundle)
-Sources/, Tests/ (rest)    HegelKit: protocol, client, discovery, hegelctl, FakeAmp + fakeamp (see Sources/README.md)
+Sources/, Tests/ (rest)    HegelKit: protocol, client, discovery, streamer (read-only UPnP/AirPlay), hegelctl, FakeAmp +
+                           fakeamp (see Sources/README.md)
 App/                       SwiftUI apps (iOS 17+, macOS 14+), one source tree, #if os(...) for the platform bits
   Intents/                 App Intents (Siri / Shortcuts) + App Shortcuts phrases, thin over Core
   Views/                   the screens, thin over Core
@@ -79,7 +80,8 @@ Per the project rule "one small interface, variations as data":
 
 | Variation | Data type | Where a new one goes |
 |---|---|---|
-| Amp model | `AmpModel` (HegelKit: names, aliases, inputs) + `ModelCapabilities` (app: controls, volume range, support level, notes) | one row in each table |
+| Amp model | `AmpModel` (HegelKit: names, aliases, inputs) + `ModelCapabilities` (app: controls, volume range, support level, notes, `StreamerSpec`) | one row in each table |
+| Amp streamer | `StreamerSpec` in `ModelCapabilities.all` | one field on the model's row |
 | Skin | `Skin` (Codable: colours, readout font, volume control) | a JSON file / pasted JSON; built-ins are the same type |
 | Model icon | `MODELS` in `make_icon.py`, `AppIcons.availableModelIcons`, `ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES` | one entry in each (README "Icons") |
 | Input | `InputSetting` (rename, enable, playback choice: automatic, none or a target) merged by `InputCatalog` | settings UI |
@@ -99,10 +101,22 @@ feeds the current input, via a per-input `PlaybackTarget` and a driver per kind:
   against the owner's Plexamp headless; the command endpoints and the `X-Plex-*` headers are unverified on the
   real player (tested against a fake HTTP server only).
 - `MacMediaKeysDriver` (macOS only): posts system media-key events; drives whatever owns Now Playing. No state.
+- `StreamerDriver` (`.ampStreamer`): read-only observer of the amp's own UPnP renderer. It reads through HegelStreamer's
+  `RendererReader` and `AirPlayInfo.fetch`, which can send no write; it exposes no commands and `send` throws. Poll
+  precedence: active UPnP (playing, transitioning, paused), then the AirPlay hint (`/info` status bit 0x800), then a
+  stopped UPnP item, then idle. UPnP comes first because the bit has been seen set while the transport read
+  `NO_MEDIA_PRESENT`, and if it can be set while UPnP plays, hint-first would hide every UPnP card; during AirPlay the
+  transport reads `NO_MEDIA_PRESENT`, so UPnP-first loses nothing. It polls every 5 s while the app is connected,
+  stops when the app disconnects (iOS background) and resumes on reconnect (`.ready` restarts a stopped poll loop); the
+  last state is dropped on disconnect, so no stale card shows.
 - `UnavailablePlaybackDriver`: the "none" case; carries the one-line reason the UI shows.
 
-- The choice is data (`PlaybackChoice`: `.automatic`, `.noTarget`, `.target`). `.automatic` resolves through the model;
-  no model declares a default yet, so it resolves to no target.
+- The choice is data (`PlaybackChoice`: `.automatic`, `.noTarget`, `.target`). `.automatic` resolves in `AmpController`
+  (`playbackTarget`) through `ModelCapabilities.streamer`: on the model's streamer input (H590: input 12, UPnP port
+  38400, AirPlay `/info` port 7000) it is the amp-streamer target for the amp's host, else no target. A loopback host
+  gets no `/info` URL, because port 7000 there is this Mac's own AirPlay receiver (S6).
+- The card's text comes from `NowPlayingLines` (views only lay it out); `AmpController.playback(_:)` refuses a command
+  outside `playbackCommands`.
 - Each driver declares `commands`, and `PlaybackDrivers.rowCommands` (exposed as `AmpController.playbackCommands`) is
   the one rule for which buttons a row shows (owner rule P14: a command path, and a reported state where the source has
   one; Mac media keys are the stateless case).
@@ -111,6 +125,9 @@ feeds the current input, via a per-input `PlaybackTarget` and a driver per kind:
 - Core's HTTP client (`HTTPClient`, refining HegelStreamer's `StreamerHTTP`) refuses redirects and caps bodies at
   1 MiB, custom-button HTTP actions included: a URL that redirects fails with its 3xx status ("The device answered
   HTTP 30x.").
+
+`QueueHost` (named, not built): whoever advances an album queue: the app (`LocalQueue`, WS7), later an amp-held
+playlist or an AirPlay output; no protocol until a second host exists.
 
 ### Siri / Shortcuts (`App/Intents/`)
 App Intents (no SiriKit entitlement). Each intent calls `IntentSupport.perform(AmpAction)`, which opens a short

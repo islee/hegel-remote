@@ -2,11 +2,12 @@
 //
 // Purpose: HegelKit's `AmpModel` holds the protocol-side table (names, aliases, inputs). This adds what the
 //   app needs to lay out controls for a model: which controls exist, the volume range, support level and notes.
-//   Adding H390/H190/H95/Röst support later is a change to this table, not to a view.
+//   Adding H390/H190/H95/Röst support later is a change to this table, not to a view. The streamer row is data
+//   too: `.automatic` on a model's streamer input resolves through `StreamerSpec` to the read-only amp-streamer target.
 // Context: every Hegel IP-control sheet in our sources exposes the same five commands (p/i/v/m/r), so all
 //   models get the same controls; only the H590 was verified against a live amp. The others are listed as
 //   "untested" so the picker can show them, and the UI says so.
-// Dependencies: HegelProtocol (AmpModel).
+// Dependencies: HegelProtocol (AmpModel), PlaybackTarget.
 import Foundation
 import HegelProtocol
 
@@ -21,12 +22,60 @@ public enum SupportLevel: String, Sendable, Codable {
     case untested
 }
 
+/// The amp's own UPnP renderer and AirPlay `/info` (H590 values observed live, Docs/capabilities.md). `input` is the
+/// amp input the streamer feeds.
+public struct StreamerSpec: Hashable, Sendable {
+    public let input: Int
+    public let descriptionPort: Int
+    public let descriptionPath: String
+    public let airPlayInfoPort: Int
+
+    public init(input: Int, descriptionPort: Int, descriptionPath: String, airPlayInfoPort: Int) {
+        self.input = input
+        self.descriptionPort = descriptionPort
+        self.descriptionPath = descriptionPath
+        self.airPlayInfoPort = airPlayInfoPort
+    }
+}
+
+extension StreamerSpec {
+    /// S6: on a loopback host port 7000 is this Mac's own AirPlay receiver, so no `/info` URL there.
+    public func target(ampHost: String) -> PlaybackTarget {
+        let bare = ampHost.trimmingCharacters(in: CharacterSet(charactersIn: "[]"))
+        let host = bare.contains(":") ? "[\(bare)]" : bare
+        let info = Self.isLoopback(bare) ? nil : "http://\(host):\(airPlayInfoPort)/info"
+        return .ampStreamer(descriptionURL: "http://\(host):\(descriptionPort)\(descriptionPath)", airPlayInfoURL: info)
+    }
+
+    /// Loopback or the unspecified address, in any spelling: `localhost` (trailing dot too), 127.x, 0.0.0.0, and any
+    /// IPv6 form of ::1, ::, or an IPv4-mapped 127.x or 0.0.0.0. Hosts that do not parse as an address are not loopback.
+    static func isLoopback(_ host: String) -> Bool {
+        var h = host.lowercased()
+        while h.hasSuffix(".") { h.removeLast() }
+        if let zone = h.firstIndex(of: "%") { h = String(h[..<zone]) }
+        if h == "localhost" { return true }
+        var v4 = in_addr()
+        if inet_pton(AF_INET, h, &v4) == 1 {
+            let first = UInt32(bigEndian: v4.s_addr) >> 24
+            return first == 127 || v4.s_addr == 0
+        }
+        var v6 = in6_addr()
+        guard inet_pton(AF_INET6, h, &v6) == 1 else { return false }
+        let b = withUnsafeBytes(of: &v6) { Array($0) }
+        let zeros = b[0..<10].allSatisfy { $0 == 0 }
+        if zeros && b[10] == 0 && b[11] == 0 { return b[12..<15].allSatisfy { $0 == 0 } && (b[15] == 0 || b[15] == 1) }
+        return zeros && b[10] == 0xff && b[11] == 0xff && (b[12] == 127 || b[12..<16].allSatisfy { $0 == 0 })
+    }
+}
+
 public struct ModelCapabilities: Hashable, Sendable {
     public let modelID: String
     public let controls: Set<AmpControl>
     public let volumeRange: ClosedRange<Int>
     public let support: SupportLevel
     public let notes: String
+    /// The amp's own streamer; nil where unmeasured.
+    public let streamer: StreamerSpec?
 
     public func supports(_ control: AmpControl) -> Bool { controls.contains(control) }
 
@@ -36,26 +85,34 @@ public struct ModelCapabilities: Hashable, Sendable {
     public static let all: [ModelCapabilities] = [
         ModelCapabilities(
             modelID: AmpModel.h590.id, controls: allControls, volumeRange: 0...100, support: .verified,
-            notes: "Verified live (2026-11). Inputs 1-12; 12 = Network. Volume is 0-100 %; the amp may round when a max-volume limit is set."),
+            notes: "Verified live (2026-11). Inputs 1-12; 12 = Network. Volume is 0-100 %; the amp may round when a max-volume limit is set.",
+            streamer: StreamerSpec(input: 12, descriptionPort: 38400, descriptionPath: "/description.xml", airPlayInfoPort: 7000)),
         ModelCapabilities(
             modelID: AmpModel.h390.id, controls: allControls, volumeRange: 0...100, support: .untested,
-            notes: "Same IP commands per Hegel's sheet (2024). Inputs 1-10. Not tried on a real unit."),
+            notes: "Same IP commands per Hegel's sheet (2024). Inputs 1-10. Not tried on a real unit.", streamer: nil),
         ModelCapabilities(
             modelID: AmpModel.h190.id, controls: allControls, volumeRange: 0...100, support: .untested,
-            notes: "Same IP commands per Hegel's sheet (2024). Inputs 1-9 (H190V discovers as H190). Not tried on a real unit."),
+            notes: "Same IP commands per Hegel's sheet (2024). Inputs 1-9 (H190V discovers as H190). Not tried on a real unit.", streamer: nil),
         ModelCapabilities(
             modelID: AmpModel.h120.id, controls: allControls, volumeRange: 0...100, support: .untested,
-            notes: "Same IP commands per Hegel's sheet (2024). Inputs 1-9. Not tried on a real unit."),
+            notes: "Same IP commands per Hegel's sheet (2024). Inputs 1-9. Not tried on a real unit.", streamer: nil),
         ModelCapabilities(
             modelID: AmpModel.h95.id, controls: allControls, volumeRange: 0...100, support: .untested,
-            notes: "Same IP commands per Hegel's sheet (2024). Inputs 1-8. Not tried on a real unit."),
+            notes: "Same IP commands per Hegel's sheet (2024). Inputs 1-8. Not tried on a real unit.", streamer: nil),
         ModelCapabilities(
             modelID: AmpModel.rost.id, controls: allControls, volumeRange: 0...100, support: .untested,
-            notes: "No input table in our sources: inputs show as numbers 1-12. Not tried on a real unit."),
+            notes: "No input table in our sources: inputs show as numbers 1-12. Not tried on a real unit.", streamer: nil),
     ]
 
     public static func capabilities(for modelID: String) -> ModelCapabilities {
         all.first { $0.modelID == modelID.lowercased() } ?? all[0]
+    }
+
+    /// What `.automatic` means for `input` on this model: the amp's streamer on its streamer input, else nothing.
+    public func automaticTarget(input: Int, ampHost: String?) -> PlaybackTarget? {
+        guard let streamer, streamer.input == input,
+              let host = ampHost?.trimmingCharacters(in: .whitespaces), !host.isEmpty else { return nil }
+        return streamer.target(ampHost: host)
     }
 
     public var model: AmpModel { AmpModel.model(id: modelID) ?? .h590 }
