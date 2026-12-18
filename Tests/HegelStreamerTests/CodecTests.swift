@@ -289,3 +289,13 @@ extension Data {
         return Data(String(decoding: self, as: UTF8.self).replacingOccurrences(of: Fixture.avt, with: escaped).utf8)
     }
 }
+
+@Suite struct ReadActionTests {
+    @Test func everyReadActionIsAReadOrBrowse() {
+        #expect(ReadAction.allCases.count >= 3)
+        for action in ReadAction.allCases {
+            #expect(action.rawValue == "Browse" || (action.rawValue.hasPrefix("Get") && action.rawValue.count > 3),
+                    "ReadAction.\(action) = \(action.rawValue)")
+        }
+    }
+}

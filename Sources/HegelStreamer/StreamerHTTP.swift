@@ -61,7 +61,7 @@ public enum StreamerError: Error, Equatable, Sendable {
     case bodyTooLarge
 }
 
-enum ReadAction: String, Sendable {
+enum ReadAction: String, Sendable, CaseIterable {
     case getTransportInfo = "GetTransportInfo"
     case getMediaInfo = "GetMediaInfo"
     case getPositionInfo = "GetPositionInfo"
