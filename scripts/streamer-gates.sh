@@ -12,7 +12,7 @@
 #   is refused here. The string denylist is a backstop, not a proof (concatenation, implicit raw values outside
 #   ReadAction and multi-line literals pass it), and it is FROZEN (owner, 2026-12-18): it gets no new pattern, and a
 #   bypass found from now on deletes it, never a patch. The runtime guard is EgressPolicy (Sources/HegelStreamer), run
-#   by both read senders; G-ID below is the closed identifier allowlist.
+#   by both read senders; G-ID below is a network-API tripwire (not a proof).
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -100,11 +100,13 @@ nonswift=$(find $APP_SIDE Sources/HegelStreamer Sources/hegelctl -type f \( -ina
 expect_match 'SOAPACTION in Sources/HegelStreamer (control for the SOAP pattern)' -rniE --include='*.swift' 'soapaction' Sources/HegelStreamer
 expect_no_match 'an app-linked target or App composes SOAP itself' -rniE --include='*.swift' 'SOAP\.|SOAPClient|soapaction' $APP_SIDE
 echo "streamer-gates: G-RO app side ok (HegelProtocol, HegelClient, HegelDiscovery, HegelRemoteCore, App)"
-# --- G-ID: identifier allowlist (write-guard-study design G; owner, 2026-12-18) --------------------------------
-# Which files may name a network, header or SOAP-composer API. An identifier cannot be concatenated, escaped or built
-# from data, so this list is closed: a hit outside a row's files fails until a reviewed row names the file (a gate
-# edit: owner ask). Comments count. Every allowed file must still match (a stale row fails). The scan list is
-# hard-coded (issue #40). The typed-AST check (research E5) is the upgrade path.
+# --- G-ID: network-API tripwire (write-guard-study design G; owner, 2026-12-18) --------------------------------
+# Which files may name a network, header or SOAP-composer API, so that a new network site is a reviewed decision.
+# A TRIPWIRE for honest code, not a proof: an identifier cannot be concatenated or escaped, but the rows enumerate
+# known APIs, and code written to evade them (a deprecated API, indirection) is out of scope (owner residual
+# "deliberate in-process code"). The proof is runtime EgressPolicy in both read senders plus compiler access control
+# (private sessions, `package` with hegelctl packageAccess:false). A hit outside a row's files fails until a reviewed
+# row names the file (a gate edit: owner ask). Comments count. A stale row fails. Scan list hard-coded (issue #40).
 ID_SCAN="Sources/HegelProtocol Sources/HegelClient Sources/HegelDiscovery Sources/HegelStreamer Sources/HegelRemoteCore Sources/hegelctl App"
 for d in $ID_SCAN; do need_swift_dir "$d"; done
 id_rows=0
@@ -120,16 +122,22 @@ id_row() {  # <rule> <ERE> [allowed file...]
   done
   id_rows=$((id_rows + 1))
 }
-IMPORT='^[[:space:]]*(@[A-Za-z_]+[[:space:]]+)*import[[:space:]]+([a-z]+[[:space:]]+)?'
-NOWHERE="\bNWListener|\baddValue\(|\bhttpAdditionalHeaders\b|\bNSMutableURLRequest\b|\bNSClassFromString\b|\bobjc_getClass\b|\bdlsym\b|\bdlopen\b|\bCF[A-Za-z]*Stream|\bCFHTTPMessage|\bCFSocket|\bsocket\(|\bgetStreamsToHost\b|\bWKWebView\b|${IMPORT}WebKit\b"
+IMPORT='\bimport[[:space:]]+([a-z]+[[:space:]]+)?'
+NOWHERE="\bNWListener|\baddValue\(|\bhttpAdditionalHeaders\b|\bNSMutableURLRequest\b|\bNSClassFromString\b|\bobjc_getClass\b|\bdlsym\b|\bdlopen\b|\bCF[A-Za-z]*Stream|\bCFHTTPMessage|\bCFSocket|\bsocket[[:space:]]*\(|\bNSURLConnection\b|getInputStream|\bnw_[a-z_]+|\bgetStreamsToHost\b|\bWKWebView\b|${IMPORT}WebKit\b"
 for sample in 'let l = try NWListener(using: .tcp)' 'r.addValue("a", forHTTPHeaderField: "b")' 'c.httpAdditionalHeaders = [:]' \
   'let r = NSMutableURLRequest()' 'let c: AnyClass? = NSClassFromString("X")' 'let c = objc_getClass("X")' 'let f = dlsym(h, "x")' \
   'let h = dlopen(nil, 0)' 'CFStreamCreatePairWithSocketToHost(nil, h, 1, &r, &w)' 'let m = CFHTTPMessageCreateRequest(nil, a, b, c)' \
   'let s = CFSocketCreate(nil, 0, 0, 0, 0, nil, nil)' 'let fd = socket(AF_INET, SOCK_STREAM, 0)' \
-  'Stream.getStreamsToHost(withName: h, port: 1, inputStream: &i, outputStream: &o)' 'let w = WKWebView()' '@preconcurrency import WebKit'; do
+  'Stream.getStreamsToHost(withName: h, port: 1, inputStream: &i, outputStream: &o)' 'let w = WKWebView()' '@preconcurrency import WebKit' \
+  'let fd = socket (AF_INET, SOCK_STREAM, 0)' 'let c = NSURLConnection(request: r, delegate: nil)' 'let s = try t.getInputStream()' \
+  'let c = nw_connection_create(e, p)'; do
   expect_match "G-ID nowhere control: $sample" -E "$NOWHERE" <<< "$sample"
 done
-expect_match 'G-ID network-framework control' -E "${IMPORT}Network\b" <<< 'import struct Network.NWConnection'
+for sample in 'import struct Network.NWConnection' 'internal import Network' 'public import Network' 'package import Network' \
+  '@_spi(X) import Network' 'import Foundation; import Network'; do
+  expect_match "G-ID network-framework control: $sample" -E "${IMPORT}Network\b" <<< "$sample"
+done
+expect_no_match 'G-ID network-framework negative control: import NetworkExtras' -E "${IMPORT}Network\b" <<< 'import NetworkExtras'
 id_row session '\bURLSession\b' Sources/HegelStreamer/StreamerHTTP.swift Sources/HegelRemoteCore/HTTPClient.swift
 id_row network-framework "${IMPORT}Network\b" Sources/HegelClient/Transport.swift Sources/HegelDiscovery/AmpDiscovery.swift
 id_row tcp-connection '\bNWConnection' Sources/HegelClient/Transport.swift Sources/HegelDiscovery/AmpDiscovery.swift

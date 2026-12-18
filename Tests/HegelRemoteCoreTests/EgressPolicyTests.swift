@@ -187,11 +187,55 @@ import Testing
                 _ = try await http.perform(request)
                 Issue.record("sender sent a refused request")
             } catch {
-                #expect(error as? EgressRefusal == .bodyNotCanonical)
+                #expect((error as? EgressRefusal)?.rule == "soap-body-canonical")
             }
         }
         #expect(receivedCount() == receivedBefore)
         #expect(renderer.transportState == before)
+    }
+
+    @Test func smuggledBodyRefused() async throws {
+        let server = try await FakeHTTPServer.start()
+        defer { server.stop() }
+        let text = "POST /ctl HTTP/1.1\r\nHost: x\r\nSOAPACTION: \"\(Self.avt)#SetVolume\"\r\nContent-Length: 0\r\n\r\n"
+        var request = URLRequest(url: URL(string: "\(server.baseURL)/hook")!)
+        request.httpMethod = "POST"
+        request.httpBody = Data(text.utf8)
+        #expect(Self.refusal(request) == .soapActionSmuggled)
+        let senders: [any StreamerHTTP] = [URLSessionHTTPClient(timeout: 3), URLSessionStreamerHTTP(timeout: 3)]
+        for http in senders {
+            do {
+                _ = try await http.perform(request)
+                Issue.record("sender sent a smuggled body")
+            } catch {
+                #expect((error as? EgressRefusal)?.rule == "soapaction-smuggled")
+            }
+        }
+        #expect(server.received.isEmpty)
+    }
+
+    @Test func webhookBodyWithoutTheWordPasses() async throws {
+        let server = try await FakeHTTPServer.start()
+        defer { server.stop() }
+        let spec = HTTPRequestSpec(method: "POST", url: "\(server.baseURL)/hook", body: "{\"scene\":\"late night\",\"level\":10}")
+        try await URLSessionHTTPClient(timeout: 3).perform(spec)
+        #expect(server.received.count == 1)
+    }
+
+    @Test func mixedCaseSoapActionBodyRefused() {
+        for word in ["SoapAction", "SOAPACTION", "soapaction", "sOaPaCtIoN"] {
+            var request = URLRequest(url: URL(string: "http://127.0.0.1:9/hook")!)
+            request.httpMethod = "POST"
+            request.httpBody = Data("{\"note\":\"\(word)\"}".utf8)
+            #expect(Self.refusal(request) == .soapActionSmuggled)
+        }
+    }
+
+    @Test func streamBodyRefused() throws {
+        var request = URLRequest(url: URL(string: "http://127.0.0.1:9/hook")!)
+        request.httpMethod = "POST"
+        request.httpBodyStream = InputStream(data: Data("{}".utf8))
+        #expect(Self.refusal(request) == .soapActionSmuggled)
     }
 
     @Test func customButtonToAmpHostRefused() async throws {
