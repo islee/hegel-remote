@@ -49,11 +49,12 @@ public struct KnownServerPath: Hashable, Sendable {
 }
 
 public enum MediaServerRefusal: Error, Equatable, Sendable, CustomStringConvertible {
-    case notAnAddress, ampHost, notAMediaServer(String), noContentDirectory, noServerFound, unreachable
+    case notAnAddress, hasQuery, ampHost, notAMediaServer(String), noContentDirectory, noServerFound, unreachable
 
     public var description: String {
         switch self {
         case .notAnAddress: "Type a host name or address, or a full http:// description URL (no user name or password)."
+        case .hasQuery: "Leave out the query (anything after ?)."
         case .ampHost: "That is the amplifier's address. Add the media server's address."
         case .notAMediaServer(let type): "That device is not a media server (\(type))."
         case .noContentDirectory: "That media server offers no browsable library."
@@ -70,6 +71,7 @@ public enum MediaServers {
         let s = typed.trimmingCharacters(in: .whitespacesAndNewlines)
         if s.contains("://") {
             guard let normal = PlaybackChoiceForm.httpURL(s), let url = URL(string: normal) else { throw MediaServerRefusal.notAnAddress }
+            guard url.query == nil else { throw MediaServerRefusal.hasQuery }
             if let refusal = refusal(for: url, ampAddress: ampAddress) { throw refusal }
             do {
                 let description = try await MediaServerReader(descriptionURL: url, http: http).mediaServerDescription()
@@ -96,9 +98,11 @@ public enum MediaServers {
         throw MediaServerRefusal.noServerFound
     }
 
-    /// `.ampHost` when `url` is the amp's host at its IP control port (rule b), else nil. Applied before every request.
+    /// `.ampHost` when `url` is the amp's host at its IP control port (rule b), else nil; with no amp configured, any URL at
+    /// the standard control port (50001). Applied before every request.
     public static func refusal(for url: URL, ampAddress: AmpAddress?) -> MediaServerRefusal? {
-        guard let ampAddress, let host = url.host(percentEncoded: false) else { return nil }
+        guard let ampAddress else { return url.port == Int(AmpAddress.defaultPort) ? .ampHost : nil }
+        guard let host = url.host(percentEncoded: false) else { return nil }
         let sameHost = HTTPRequestSpec.normalizedHost(host) == HTTPRequestSpec.normalizedHost(ampAddress.host)
         return sameHost && (url.port ?? 80) == Int(ampAddress.port) ? .ampHost : nil
     }

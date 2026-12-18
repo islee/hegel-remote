@@ -229,8 +229,9 @@ public final class LibraryBrowser {
               case .ampStreamer(let description, _) = spec.target(ampHost: host), let url = URL(string: description) else {
             return SinkResult(formats: nil, note: notCheckedNote)
         }
-        if let answer = try? await RendererReader(descriptionURL: url, http: http).protocolInfoSink(), !answer.isEmpty {
-            return SinkResult(formats: ResourcePicker.sink(answer), note: nil)
+        if let answer = try? await RendererReader(descriptionURL: url, http: http).protocolInfoSink() {
+            let formats = ResourcePicker.sink(answer)
+            if !formats.isEmpty { return SinkResult(formats: formats, note: nil) }
         }
         guard !spec.sinkProtocolInfo.isEmpty else { return SinkResult(formats: nil, note: notCheckedNote) }
         return SinkResult(formats: ResourcePicker.sink(spec.sinkProtocolInfo), note: fallbackNote)
@@ -271,6 +272,9 @@ public final class LibraryPage {
     public private(set) var totalMatches: Int?
     public private(set) var isLoading = false
     public private(set) var error: String?
+    /// Completed loads (a cancelled one does not count); a view keys its pager task on it, so a page that adds no row
+    /// still re-evaluates the pager.
+    public private(set) var loadCount = 0
     @ObservationIgnored private var next: Int? = 0
     @ObservationIgnored private unowned let browser: LibraryBrowser
 
@@ -288,7 +292,8 @@ public final class LibraryPage {
         return "More items not shown (limit \(LibraryBrowser.maxLoadedNodes))."
     }
 
-    /// Loads the next page. No-op while a load runs, after an error, or when no page is left.
+    /// Loads the next page. No-op while a load runs, after an error, or when no page is left. A cancelled load changes
+    /// nothing (no error, same position), so the next call retries. A page that adds no node ends paging.
     public func loadMore() async {
         guard canLoadMore, !isLoading else { return }
         isLoading = true
@@ -307,17 +312,25 @@ public final class LibraryPage {
             let reader = browser.reader(for: route.server, url: url)
             let result = try await reader.browseChildren(of: route.objectID, start: start, count: LibraryBrowser.pageSize)
             let formats = await browser.sinkFormats()
+            if Task.isCancelled { return }
             let room = LibraryBrowser.maxLoadedNodes - nodes.count
-            nodes += LibraryBrowser.nodes(from: result.objects, sink: formats).prefix(room)
+            let added = LibraryBrowser.nodes(from: result.objects, sink: formats).prefix(room)
+            nodes += added
+            loadCount += 1
             totalMatches = result.totalMatches
             var following = result.nextStart(after: start)
             if following == nil, result.totalMatches == 0, result.numberReturned == LibraryBrowser.pageSize {
                 following = start + result.numberReturned
             }
-            next = following
+            next = added.isEmpty ? nil : following
         } catch {
+            if Self.isCancellation(error) || Task.isCancelled { return }
             self.error = Self.message(for: error)
         }
+    }
+
+    private static func isCancellation(_ error: any Error) -> Bool {
+        error is CancellationError || (error as? URLError)?.code == .cancelled
     }
 
     private static func message(for error: any Error) -> String {

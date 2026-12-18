@@ -62,3 +62,5 @@ The media library (`MediaServers`, `LibraryBrowser`) is read-only: it sends only
   a short page. Nodes are identified by position, never by the server's object id.
 - Library: `KnownServerPath.all` lists only verified paths (Plex). One `GetProtocolInfo` per amp and model for the
   browser's life; the model row's list is the fallback, retried by the first load of a server's root.
+- Library: with no amp configured, a URL at the standard control port (50001) is refused too; a URL with a query is
+  refused (a credential could ride in it). A cancelled load is a no-op, and a page that adds no node ends paging.

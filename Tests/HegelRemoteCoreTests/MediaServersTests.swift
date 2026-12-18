@@ -38,6 +38,7 @@ import Testing
             _ = try await MediaServers.resolve("http://u:p@127.0.0.1:\(server.port)/DeviceDescription.xml", ampAddress: nil, http: Self.http)
         }
         #expect(server.requestCount == 0)
+        #expect(server.undeclared.isEmpty)
     }
 
     @Test func nonHttpRefused() async throws {
@@ -49,6 +50,7 @@ import Testing
             }
         }
         #expect(server.requestCount == 0)
+        #expect(server.undeclared.isEmpty)
     }
 
     @Test func rendererDescriptionRejected() async throws {
@@ -105,6 +107,27 @@ import Testing
             _ = try await MediaServers.resolve("LOCALHOST.", ampAddress: AmpAddress(host: "localhost"), http: Self.http, paths: paths)
         }
         #expect(a.requestCount == 0)
+        #expect(a.undeclared.isEmpty)
+    }
+
+    @Test func noAmpConfiguredRefusesDefaultControlPort() async throws {
+        let a = try await FakeMediaServer.start()
+        defer { a.stop() }
+        let url = try #require(URL(string: "http://127.0.0.1:50001/DeviceDescription.xml"))
+        #expect(MediaServers.refusal(for: url, ampAddress: nil) == .ampHost)
+        await #expect(throws: MediaServerRefusal.ampHost) {
+            _ = try await MediaServers.resolve(url.absoluteString, ampAddress: nil, http: Self.http)
+        }
+        #expect(a.requestCount == 0 && a.undeclared.isEmpty)
+    }
+
+    @Test func queryRefusedBeforeAnyRequest() async throws {
+        let a = try await FakeMediaServer.start()
+        defer { a.stop() }
+        await #expect(throws: MediaServerRefusal.hasQuery) {
+            _ = try await MediaServers.resolve("http://127.0.0.1:\(a.port)/DeviceDescription.xml?token=x", ampAddress: nil, http: Self.http)
+        }
+        #expect(a.requestCount == 0 && a.undeclared.isEmpty)
     }
 
     @Test func ampHostOtherPortAllowed() async throws {

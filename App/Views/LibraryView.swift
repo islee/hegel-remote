@@ -97,7 +97,7 @@ private struct ContainerView: View {
                     ProgressView()
                     Text("Loading more…").foregroundStyle(.secondary)
                 }
-                .task(id: page.nodes.count) { await page.loadMore() }
+                .task(id: page.loadCount) { await page.loadMore() }
             }
             if let note = page.ceilingNote {
                 Text(verbatim: note).font(.footnote).foregroundStyle(.secondary)

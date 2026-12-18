@@ -63,6 +63,7 @@ import Testing
         #expect(page.nodes.count == 250 && !page.canLoadMore)
         await page.loadMore()
         #expect(rig.server.browseCalls.count == 3)
+        #expect(rig.server.undeclared.isEmpty)
     }
 
     @Test func concurrentLoadMoreIsOneRequest() async throws {
@@ -73,6 +74,7 @@ import Testing
         async let second: Void = page.loadMore()
         _ = await (first, second)
         #expect(rig.server.browseCalls.count == 1 && page.nodes.count == 100)
+        #expect(rig.server.undeclared.isEmpty)
     }
 
     @Test func shortPagesFollowNumberReturned() async throws {
@@ -83,6 +85,7 @@ import Testing
         let page = rig.page(FakeMediaServer.bigContainerID)
         await rig.loadAll(page)
         #expect(rig.server.browseCalls.count == 7 && page.nodes.count == 250)
+        #expect(rig.server.undeclared.isEmpty)
     }
 
     @Test func mappingContainersAndTracks() async throws {
@@ -192,6 +195,7 @@ import Testing
         #expect(Self.tracks(page)["t-1-3"]?.unavailableReason != nil)
         #expect(Self.tracks(page)["t-1-2"]?.resource != nil)
         #expect(rig.browser.sinkNote == "Checked against the model's known formats: the amplifier's streamer did not answer.")
+        #expect(rig.server.undeclared.isEmpty)
     }
 
     @Test func noStreamerNoFilter() async throws {
@@ -201,6 +205,7 @@ import Testing
         await page.loadMore()
         #expect(Self.tracks(page)["t-1-3"]?.resource?.mime == "audio/x-dsf")
         #expect(rig.browser.sinkNote == "Playability not checked: no amplifier streamer is set up.")
+        #expect(rig.server.undeclared.isEmpty)
     }
 
     @Test func ampMovedRefusesAtBrowse() async throws {
@@ -211,6 +216,7 @@ import Testing
         await page.loadMore()
         #expect(page.error == MediaServerRefusal.ampHost.description)
         #expect(rig.server.requestCount == 0)
+        #expect(rig.server.undeclared.isEmpty)
     }
 
     @Test func readOnlySession() async throws {
@@ -241,6 +247,62 @@ import Testing
         #expect(page.ceilingNote == "More items not shown (limit 5000).")
     }
 
+    @Test func cancelledLoadMoreIsRetryable() async throws {
+        let canned = try await CannedServer.start { _ in 100 }
+        defer { canned.stop() }
+        canned.replyDelay.value = 1.0
+        let page = canned.page(total: 1000)
+        let task = Task { await page.loadMore() }
+        try await Task.sleep(for: .milliseconds(200))
+        task.cancel()
+        await task.value
+        #expect(page.error == nil && page.canLoadMore && page.nodes.isEmpty && !page.isLoading)
+        canned.replyDelay.value = 0
+        await page.loadMore()
+        #expect(page.error == nil && page.nodes.count == 100)
+    }
+
+    @Test func emptyPageEndsPaging() async throws {
+        let canned = try await CannedServer.start(emptyIDs: true) { _ in 100 }
+        defer { canned.stop() }
+        let page = canned.page(total: 1000)
+        await page.loadMore()
+        #expect(page.nodes.isEmpty && !page.canLoadMore && page.error == nil && page.loadCount == 1)
+        await page.loadMore()
+        #expect(canned.browseCount == 1)
+    }
+
+    @Test func emptyParsedSinkFallsBack() async throws {
+        let renderer = try await FakeHTTPListener.start { request in
+            if request.method == "GET" { return .init(status: 200, body: Data(Self.rendererDescription.utf8)) }
+            return .init(status: 200, body: Data(Self.emptySinkReply.utf8))
+        }
+        let rig = try await Self.rig(rendererPort: renderer.port)
+        defer { renderer.stop(); rig.server.stop() }
+        let page = rig.page("a-1")
+        await page.loadMore()
+        #expect(renderer.received.contains { $0.method == "POST" })
+        #expect(Self.tracks(page)["t-1-3"]?.unavailableReason != nil)
+        #expect(Self.tracks(page)["t-1-2"]?.resource != nil)
+        #expect(rig.browser.sinkNote == "Checked against the model's known formats: the amplifier's streamer did not answer.")
+        #expect(rig.server.undeclared.isEmpty)
+    }
+
+    nonisolated static let rendererDescription = """
+    <?xml version="1.0"?><root xmlns="urn:schemas-upnp-org:device-1-0"><device>\
+    <deviceType>urn:schemas-upnp-org:device:MediaRenderer:1</deviceType><friendlyName>Canned renderer</friendlyName>\
+    <serviceList><service><serviceType>urn:schemas-upnp-org:service:ConnectionManager:1</serviceType>\
+    <serviceId>urn:upnp-org:serviceId:ConnectionManager</serviceId><controlURL>/cm</controlURL>\
+    <eventSubURL>/evt</eventSubURL></service></serviceList></device></root>
+    """
+
+    nonisolated static let emptySinkReply = """
+    <?xml version="1.0"?><s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/" \
+    s:encodingStyle="http://schemas.xmlsoap.org/soap/encoding/"><s:Body>\
+    <u:GetProtocolInfoResponse xmlns:u="urn:schemas-upnp-org:service:ConnectionManager:1"><Source></Source>\
+    <Sink>rtsp-rtp-udp:*:audio/x-none:*</Sink></u:GetProtocolInfoResponse></s:Body></s:Envelope>
+    """
+
     @Test func unknownTotalPagesUntilShort() async throws {
         let canned = try await CannedServer.start { start in start < 200 ? 100 : 40 }
         defer { canned.stop() }
@@ -266,14 +328,16 @@ private final class CannedServer: @unchecked Sendable {
         self.saved = saved
     }
 
-    @MainActor static func start(count: @escaping @Sendable (Int) -> Int) async throws -> CannedServer {
+    @MainActor static func start(emptyIDs: Bool = false, count: @escaping @Sendable (Int) -> Int) async throws -> CannedServer {
         let total = TotalBox()
+        let delay = DelayBox()
         let listener = try await FakeHTTPListener.start { request in
             if request.method == "GET" { return .init(status: 200, body: Data(description.utf8)) }
+            if delay.value > 0 { Thread.sleep(forTimeInterval: delay.value) }
             let body = String(decoding: request.body, as: UTF8.self)
             let start = body.components(separatedBy: "<StartingIndex>").dropFirst().first?
                 .components(separatedBy: "</StartingIndex>").first.flatMap { Int($0) } ?? 0
-            return .init(status: 200, body: Data(browseReply(returned: count(start), total: total.value).utf8))
+            return .init(status: 200, body: Data(browseReply(returned: count(start), total: total.value, emptyIDs: emptyIDs).utf8))
         }
         let settings = SettingsStore(defaults: makeDefaults())
         let saved = SavedMediaServer(descriptionURL: "\(listener.baseURL)/d.xml", name: "Canned")
@@ -281,10 +345,13 @@ private final class CannedServer: @unchecked Sendable {
         let browser = LibraryBrowser(settings: settings, http: URLSessionHTTPClient())
         let server = CannedServer(listener: listener, settings: settings, browser: browser, saved: saved)
         server.total = total
+        server.replyDelay = delay
         return server
     }
 
     private final class TotalBox: @unchecked Sendable { var value = 0 }
+    final class DelayBox: @unchecked Sendable { var value: TimeInterval = 0 }
+    var replyDelay = DelayBox()
     private var total = TotalBox()
 
     @MainActor func page(total value: Int) -> LibraryPage {
@@ -303,8 +370,9 @@ private final class CannedServer: @unchecked Sendable {
     <eventSubURL>/evt</eventSubURL></service></serviceList></device></root>
     """
 
-    static func browseReply(returned: Int, total: Int) -> String {
+    static func browseReply(returned: Int, total: Int, emptyIDs: Bool = false) -> String {
         let items = (0..<returned).map { n in
+            emptyIDs ? "<container id=\"\" parentID=\"big\"><dc:title>E</dc:title><upnp:class>object.container</upnp:class></container>" :
             "<item id=\"i\(n)\" parentID=\"big\"><dc:title>T</dc:title><upnp:class>object.item.audioItem.musicTrack</upnp:class></item>"
         }.joined()
         let didl = "<DIDL-Lite xmlns=\"urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/\" xmlns:dc=\"http://purl.org/dc/elements/1.1/\" "

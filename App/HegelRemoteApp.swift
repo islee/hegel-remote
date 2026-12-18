@@ -43,20 +43,20 @@ struct HegelRemoteApp: App {
 
         Settings {
             SettingsView()
+                .followsTheme()
+                .frame(minWidth: 480, minHeight: 520)
                 .environment(settings)
                 .environment(controller)
                 .environment(iconApplier)
-                .followsTheme()
-                .frame(minWidth: 480, minHeight: 520)
         }
 
         Window("Library", id: "library") {
             LibraryView()
+                .followsTheme()
+                .frame(minWidth: 420, minHeight: 520)
                 .environment(settings)
                 .environment(controller)
                 .environment(library)
-                .followsTheme()
-                .frame(minWidth: 420, minHeight: 520)
         }
         #endif
     }
