@@ -145,8 +145,9 @@ public struct PlaybackChoiceForm: Hashable, Sendable {
     }
 
     /// The typed URL as stored: http only (any case, saved lower-case), with a host and no user or password (UPnP
-    /// needs none, and they would sit in UserDefaults in plain text). nil for anything else.
-    private static func httpURL(_ s: String) -> String? {
+    /// needs none, and they would sit in UserDefaults in plain text). nil for anything else. Also the media-server URL
+    /// rule (`MediaServers`).
+    static func httpURL(_ s: String) -> String? {
         guard var c = URLComponents(string: s), c.scheme?.lowercased() == "http", let host = c.host, !host.isEmpty,
               c.user == nil, c.password == nil else { return nil }
         c.scheme = "http"

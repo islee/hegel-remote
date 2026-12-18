@@ -1,6 +1,7 @@
 // MainView.swift: the remote, laid out as in Docs/design/canvas/Dial.dc.html.
 //
 // Purpose: header (title, status, mute, power), the dial or slider, playback row, inputs, custom buttons.
+//   A Library button opens the media library (a window on macOS, a sheet on iOS).
 //   Sections appear according to the model's capability table; the view never branches on a model id.
 // Dependencies: SwiftUI, Core.
 import HegelRemoteCore
@@ -11,6 +12,12 @@ struct MainView: View {
     @Environment(AmpController.self) private var controller
     // `-showSettings YES` opens the sheet at launch (Docs/screenshots/make.sh).
     @State private var showSettings = UserDefaults.standard.bool(forKey: "showSettings")
+    @Environment(LibraryBrowser.self) private var library
+    #if os(macOS)
+    @Environment(\.openWindow) private var openWindow
+    #else
+    @State private var showLibrary = false
+    #endif
 
     var body: some View {
         let skin = settings.skin
@@ -31,6 +38,9 @@ struct MainView: View {
 
                 PlaybackRow()
 
+                Button { openLibrary() } label: { Label("Library", systemImage: "music.note.list") }
+                    .buttonStyle(.bordered)
+
                 if caps.supports(.input) {
                     InputsSection(openSettings: { showSettings = true })
                 }
@@ -50,6 +60,22 @@ struct MainView: View {
                 .environment(settings)
                 .environment(controller)
         }
+        #if os(iOS)
+        .sheet(isPresented: $showLibrary) {
+            LibraryView()
+                .environment(settings)
+                .environment(controller)
+                .environment(library)
+        }
+        #endif
+    }
+
+    private func openLibrary() {
+        #if os(macOS)
+        openWindow(id: "library")
+        #else
+        showLibrary = true
+        #endif
     }
 
     private func header(skin: Skin, caps: ModelCapabilities) -> some View {

@@ -1,4 +1,4 @@
-# Streamer (play guard)
+# Streamer (play guard and media library)
 
 ## Purpose
 The only code in the apps' logic layer that writes to the amp's UPnP renderer, and the rule that every app-issued
@@ -6,6 +6,9 @@ Play goes through one safety sequence first. A Play on the amp's renderer may se
 (see `Docs/architecture.md`), so the guard syncs the renderer to the amp's freshly read IP volume before each Play and watches
 the amp afterwards. Everything else in Core and HegelStreamer that touches a renderer is read-only; the reasoning and
 the step list are in `Docs/architecture.md` ("Streamer play guard").
+
+The media library (`MediaServers`, `LibraryBrowser`) is read-only: it sends only description GETs and `Browse` /
+`GetProtocolInfo` reads through `EgressPolicy`, and it never calls the play guard or `RendererTransport`.
 
 ## Design
 - One actor, `PlayGuard` (owned by `AmpController`, one per process), runs push, resume and advance; starts are
@@ -31,6 +34,7 @@ the step list are in `Docs/architecture.md` ("Streamer play guard").
   `PlayGuard.start(_:target:)`.
 - `PlayGuard.noteAppVolume(_:)`: `AmpController` awaits it before its own IP volume writes, so the guard does not
   restore the app's own change.
+- `LibraryBrowser` (`addServer`, `page`, `LibraryPage.loadMore`) and `MediaServers.resolve`: the library.
 - `PlayRefusal`: every reason a start was refused or latched, with the user-facing message.
 - `scripts/streamer-gates.sh`: the static gate that allowlists `RendererTransport.swift` and checks the tokens.
 
@@ -50,3 +54,13 @@ the step list are in `Docs/architecture.md` ("Streamer play guard").
 - `streamer-gates.sh`: a write name or SOAP composition outside `RendererTransport.swift` fails G-RO (app-linked
   sources, not tests); `PlayPermit(` outside `PlayGuard.swift`, `OwnSession(` outside `PushLedger.swift` and any
   extension of either type fail G-ID, tests included.
+- Library: the amp-host rules differ from #43 on purpose. (a) a typed host equal to the amp's is refused; (b) a URL at
+  the amp's host and IP control port is refused before any request; (c) the amp's host on another port is allowed
+  through to the MediaServer check (the amp's renderer description is rejected as not a media server). Rule (b) is
+  applied at add and before every page.
+- Library: pages advance by `NumberReturned`; TotalMatches 0 with a full page means unknown, so paging continues until
+  a short page. Nodes are identified by position, never by the server's object id.
+- Library: `KnownServerPath.all` lists only verified paths (Plex). One `GetProtocolInfo` per amp and model for the
+  browser's life; the model row's list is the fallback, retried by the first load of a server's root.
+- Library: with no amp configured, a URL at the standard control port (50001) is refused too; a URL with a query is
+  refused (a credential could ride in it). A cancelled load is a no-op, and a page that adds no node ends paging.
