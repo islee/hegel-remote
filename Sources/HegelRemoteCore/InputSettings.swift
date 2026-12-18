@@ -144,9 +144,13 @@ public struct PlaybackChoiceForm: Hashable, Sendable {
         }
     }
 
-    private static func isHTTPURL(_ s: String) -> Bool {
-        guard let url = URL(string: s) else { return false }
-        return url.scheme == "http" && url.host != nil
+    /// The typed URL as stored: http only (any case, saved lower-case), with a host and no user or password (UPnP
+    /// needs none, and they would sit in UserDefaults in plain text). nil for anything else.
+    private static func httpURL(_ s: String) -> String? {
+        guard var c = URLComponents(string: s), c.scheme?.lowercased() == "http", let host = c.host, !host.isEmpty,
+              c.user == nil, c.password == nil else { return nil }
+        c.scheme = "http"
+        return c.string
     }
 
     /// A Plexamp form with no host is `.noTarget`, as it was before the choice existed.
@@ -160,10 +164,9 @@ public struct PlaybackChoiceForm: Hashable, Sendable {
             return .target(.plexamp(host: h, port: Int(port) ?? PlexampDriver.defaultPort))
         case PlaybackTarget.Kind.macMediaKeys.rawValue: return .target(.macMediaKeys)
         case PlaybackTarget.Kind.ampStreamer.rawValue:
-            let d = descriptionURL.trimmingCharacters(in: .whitespaces)
-            guard Self.isHTTPURL(d) else { return .noTarget }
-            let i = airPlayInfoURL.trimmingCharacters(in: .whitespaces)
-            return .target(.ampStreamer(descriptionURL: d, airPlayInfoURL: Self.isHTTPURL(i) ? i : nil))
+            guard let d = Self.httpURL(descriptionURL.trimmingCharacters(in: .whitespaces)) else { return .noTarget }
+            let i = Self.httpURL(airPlayInfoURL.trimmingCharacters(in: .whitespaces))
+            return .target(.ampStreamer(descriptionURL: d, airPlayInfoURL: i))
         default: return .automatic
         }
     }

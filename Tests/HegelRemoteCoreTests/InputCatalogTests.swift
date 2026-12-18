@@ -269,5 +269,10 @@ private enum OldTarget: Codable, Equatable {
         form.descriptionURL = d
         form.airPlayInfoURL = "x y"
         #expect(form.choice == .target(.ampStreamer(descriptionURL: d, airPlayInfoURL: nil)))
+        form.descriptionURL = "http://user:pw@192.0.2.10:38400/description.xml"
+        #expect(form.choice == .noTarget)
+        form.descriptionURL = "HTTP://192.0.2.10:38400/description.xml"
+        form.airPlayInfoURL = "http://u@192.0.2.10:7000/info"
+        #expect(form.choice == .target(.ampStreamer(descriptionURL: d, airPlayInfoURL: nil)))
     }
 }

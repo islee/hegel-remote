@@ -16,7 +16,8 @@ plus Siri / Shortcuts. Built around the H590.
 - Power, volume (iPod-style click wheel or a slider), Vol −/+, mute, input selection. Live state: the amp
   broadcasts every change (front panel, RC8, other apps), so the readout follows them.
 - Inputs can be renamed and disabled; each can be mapped to a **playback target** for the Prev / Play / Next row
-  (Plexamp's player API, or the Mac's media keys). The Hegel protocol itself has no transport commands. The Network
+  (Plexamp's player API or the Mac's media keys), or to a read-only now-playing card from any UPnP renderer by its
+  description URL. The Hegel protocol itself has no transport commands. The Network
   input shows what the amp's streamer plays over UPnP (title, artist, format, position; read-only, no buttons) and an
   "AirPlay in use (hint)" chip.
 - Custom buttons: a label plus an ordered list of actions (amp commands, HTTP requests for e.g. Home Assistant).
