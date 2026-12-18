@@ -3,16 +3,15 @@
 ## Purpose
 The only code in the apps' logic layer that writes to the amp's UPnP renderer, and the rule that every app-issued
 Play goes through one safety sequence first. A Play on the amp's renderer may set the amp to a stale UPnP volume
-(38 vs 25 observed), so the guard syncs the renderer to the amp's freshly read IP volume before each Play and watches
+(see `Docs/architecture.md`), so the guard syncs the renderer to the amp's freshly read IP volume before each Play and watches
 the amp afterwards. Everything else in Core and HegelStreamer that touches a renderer is read-only; the reasoning and
 the step list are in `Docs/architecture.md` ("Streamer play guard").
 
 ## Design
-- One actor, `PlayGuard` (owned by `AmpController`, one per process), runs push, resume and advance. Starts are
-  serialised. The sequence, in order: refuse before any write (latched, policy, no streamer input); a short IP
-  session of its own; power read (standby: power on, then refuse "press Play again"); baseline volume and mute
-  before the input switch, which opens the watch window; input read and switch; ceiling check; renderer volume set
-  and read back; the URI recorded as own, then loaded; IP re-read; Play; poll until PLAYING; watch a while longer.
+- One actor, `PlayGuard` (owned by `AmpController`, one per process), runs push, resume and advance; starts are
+  serialised. The step-by-step sequence lives in `Docs/architecture.md` ("Streamer play guard"); in short, the
+  baseline volume and mute read opens the watch window before any input switch, the ceiling is checked before and
+  after a switch, and the renderer is synced to the amp before the URI and Play.
 - The permit: `PlayPermit` is a `~Copyable` token with a `fileprivate init` in `PlayGuard.swift`. `RendererTransport`'s
   `setURI`, `play` and `setVolume` each take one `consuming`, so no other file compiles those writes and a permit
   cannot be spent twice. The guard mints one per write, just before it.
@@ -25,7 +24,7 @@ the step list are in `Docs/architecture.md` ("Streamer play guard").
 - The latch and the ceiling: after a volume or mute excursion in the watch window the guard restores the amp over
   IP, stops the own stream and sets a persisted latch; streamer playback stays off until the user clears it
   (`AmpController.clearStreamerPlayLatch`). The ceiling is the highest amp volume at which a start is allowed
-  (`SettingsStore.maxStreamerPlayVolume`, owner default 70). Both live in one JSON value under `streamerGuard`.
+  (`SettingsStore.maxStreamerPlayVolume`; its default is there). Both live in one JSON value under `streamerGuard`.
 
 ## Entry points
 - `AmpController.startStreamerPlay(_:)`: builds the transport from the exact model row and calls
@@ -36,7 +35,8 @@ the step list are in `Docs/architecture.md` ("Streamer play guard").
 - `scripts/streamer-gates.sh`: the static gate that allowlists `RendererTransport.swift` and checks the tokens.
 
 ## Gotchas
-- Nothing in `App/` calls `startStreamerPlay` yet (`#54` is the precondition for WS6a, the first caller). Until then
+- Nothing in `App/` calls `startStreamerPlay` yet; the first caller (a Play button) needs the Settings controls in
+  issue #54 first. Until then
   no app path sends a renderer write; the guard is tested against `FakeRenderer` only.
 - The guard state is read from UserDefaults only when no overriding domain holds the `streamerGuard` key. A launch
   argument (`-streamerGuard ...`), the registration domain or the global domain makes it read as latched with the
@@ -47,5 +47,6 @@ the step list are in `Docs/architecture.md` ("Streamer play guard").
   an excursion: it is restored and latches (the safe direction).
 - A radio station URL is the same for every control point, so another app playing the same station reads as own and
   a Stop is allowed on it (stated limit in `PushLedger`).
-- Never add a write name or a permit constructor outside these files: `streamer-gates.sh` G-ID rows forbid it, tests
-  included.
+- `streamer-gates.sh`: a write name or SOAP composition outside `RendererTransport.swift` fails G-RO (app-linked
+  sources, not tests); `PlayPermit(` outside `PlayGuard.swift`, `OwnSession(` outside `PushLedger.swift` and any
+  extension of either type fail G-ID, tests included.
