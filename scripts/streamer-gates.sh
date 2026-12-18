@@ -9,9 +9,10 @@
 #   Each gate checks that its scan directories exist and hold Swift files, and runs a positive control (in the real
 #   tree, or inline where the tree has no instance). ReadAction's raw values are also asserted by a unit test over
 #   the compiler-synthesised `ReadAction.allCases` (HegelStreamerTests); a hand-written `allCases` in HegelStreamer
-#   is refused here. The denylist is a backstop and can be beaten on purpose; the runtime guard is issue #33.
-#   The denylist is a backstop, not a proof: a write name built by concatenation, an implicit enum raw value outside
-#   ReadAction or a multi-line literal passes it (a runtime guard is issue #33).
+#   is refused here. The string denylist is a backstop, not a proof (concatenation, implicit raw values outside
+#   ReadAction and multi-line literals pass it), and it is FROZEN (owner, 2026-12-18): it gets no new pattern, and a
+#   bypass found from now on deletes it, never a patch. The runtime guard is EgressPolicy (Sources/HegelStreamer), run
+#   by both read senders; G-ID below is the closed identifier allowlist.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -31,6 +32,7 @@ expect_match() {  # <what> <grep args...>
   [ "$rc" -eq 0 ] || fail "positive control: $what (grep exit $rc)"
 }
 
+# FROZEN (owner, 2026-12-18): see the header.
 NAMES='(Play|Pause|Stop|Seek|Next|Previous|Record|SetAVTransportURI|SetNextAVTransportURI|SetPlayMode|SetRecordQualityMode|SetVolume|SetVolumeDB|SetMute|SetLoudness|SelectPreset|CreateObject|DestroyObject|UpdateObject|ImportResource|ExportResource|DeleteResource|StopTransferResource|CreateReference|PrepareForConnection|ConnectionComplete|X_[A-Za-z0-9_]+)'
 # A write name as a whole literal ("SetVolume"), or inside one after '#', ':' or '<' ("...AVTransport:1#Play",
 # "<u:SetVolume xmlns:u=...", "<SetVolume xmlns=...") ending at a non-identifier character, or any Set* action
@@ -63,6 +65,7 @@ ncase=$(printf '%s\n' "$body" | awk '/^[[:space:]]*case[[:space:]]/ { c++ } END 
 bad=$(printf '%s\n' "$raws" | grep -Ev '^"(Get[A-Za-z0-9]*|Browse)"$' || true)
 [ -z "$bad" ] || fail "ReadAction raw values not Get*/Browse: $bad"
 
+# FROZEN (owner, 2026-12-18): see the header.
 # (b) denylist backstop over the read-only target and the CLI.
 expect_no_match 'write action name in HegelStreamer or hegelctl' -rnE --include='*.swift' "$WRITES" Sources/HegelStreamer Sources/hegelctl
 expect_no_match 'Unicode-escaped ASCII in HegelStreamer or hegelctl' -rnE --include='*.swift' "$ESCAPED_ASCII" Sources/HegelStreamer Sources/hegelctl
@@ -87,6 +90,7 @@ expect_match 'unlisted Set* action control' -E "$WRITES" <<< 'x = "urn:schemas-u
 expect_match 'Unicode-escape control' -E "$ESCAPED_ASCII" <<< 'x = "\u{53}etVolume"'
 expect_match 'escaped-delimiter control' -E "$ESCAPED_ASCII" <<< 'x = "urn:x:1\u{23}SetVolume"'
 expect_match 'raw-string escape control' -E "$ESCAPED_ASCII" <<< 'x = #"\#u{53}etVolume"#'
+# FROZEN (owner, 2026-12-18): see the header.
 expect_no_match 'write action name in an app-linked target or App' -rnE --include='*.swift' "$WRITES" $APP_SIDE
 expect_no_match 'Unicode-escaped ASCII in an app-linked target or App' -rnE --include='*.swift' "$ESCAPED_ASCII" $APP_SIDE
 nonswift=$(find $APP_SIDE Sources/HegelStreamer Sources/hegelctl -type f \( -iname '*.m' -o -iname '*.mm' -o -iname '*.c' \
@@ -96,3 +100,41 @@ nonswift=$(find $APP_SIDE Sources/HegelStreamer Sources/hegelctl -type f \( -ina
 expect_match 'SOAPACTION in Sources/HegelStreamer (control for the SOAP pattern)' -rniE --include='*.swift' 'soapaction' Sources/HegelStreamer
 expect_no_match 'an app-linked target or App composes SOAP itself' -rniE --include='*.swift' 'SOAP\.|SOAPClient|soapaction' $APP_SIDE
 echo "streamer-gates: G-RO app side ok (HegelProtocol, HegelClient, HegelDiscovery, HegelRemoteCore, App)"
+# --- G-ID: identifier allowlist (write-guard-study design G; owner, 2026-12-18) --------------------------------
+# Which files may name a network, header or SOAP-composer API. An identifier cannot be concatenated, escaped or built
+# from data, so this list is closed: a hit outside a row's files fails until a reviewed row names the file (a gate
+# edit: owner ask). Comments count. Every allowed file must still match (a stale row fails). The scan list is
+# hard-coded (issue #40). The typed-AST check (research E5) is the upgrade path.
+ID_SCAN="Sources/HegelProtocol Sources/HegelClient Sources/HegelDiscovery Sources/HegelStreamer Sources/HegelRemoteCore Sources/hegelctl App"
+for d in $ID_SCAN; do need_swift_dir "$d"; done
+id_rows=0
+id_row() {  # <rule> <ERE> [allowed file...]
+  local rule=$1 re=$2 rc=0 hits bad f; shift 2
+  hits=$(grep -rnE --include='*.swift' "$re" $ID_SCAN) || rc=$?
+  [ "$rc" -le 1 ] || fail "G-ID $rule: grep exit $rc"
+  bad=$(printf '%s\n' "$hits" | awk -F: -v ok=" $* " 'NF > 1 && index(ok, " " $1 " ") == 0')
+  [ -z "$bad" ] || fail "G-ID $rule: identifier outside its allowlisted files (send through a read sender, or add a reviewed row: owner ask): $bad"
+  for f in "$@"; do
+    rc=0; grep -qE "$re" "$f" || rc=$?
+    [ "$rc" -eq 0 ] || fail "G-ID $rule: allowlisted file $f does not match (grep exit $rc): shrink the row"
+  done
+  id_rows=$((id_rows + 1))
+}
+IMPORT='^[[:space:]]*(@[A-Za-z_]+[[:space:]]+)*import[[:space:]]+([a-z]+[[:space:]]+)?'
+NOWHERE="\bNWListener|\baddValue\(|\bhttpAdditionalHeaders\b|\bNSMutableURLRequest\b|\bNSClassFromString\b|\bobjc_getClass\b|\bdlsym\b|\bdlopen\b|\bCF[A-Za-z]*Stream|\bCFHTTPMessage|\bCFSocket|\bsocket\(|\bgetStreamsToHost\b|\bWKWebView\b|${IMPORT}WebKit\b"
+for sample in 'let l = try NWListener(using: .tcp)' 'r.addValue("a", forHTTPHeaderField: "b")' 'c.httpAdditionalHeaders = [:]' \
+  'let r = NSMutableURLRequest()' 'let c: AnyClass? = NSClassFromString("X")' 'let c = objc_getClass("X")' 'let f = dlsym(h, "x")' \
+  'let h = dlopen(nil, 0)' 'CFStreamCreatePairWithSocketToHost(nil, h, 1, &r, &w)' 'let m = CFHTTPMessageCreateRequest(nil, a, b, c)' \
+  'let s = CFSocketCreate(nil, 0, 0, 0, 0, nil, nil)' 'let fd = socket(AF_INET, SOCK_STREAM, 0)' \
+  'Stream.getStreamsToHost(withName: h, port: 1, inputStream: &i, outputStream: &o)' 'let w = WKWebView()' '@preconcurrency import WebKit'; do
+  expect_match "G-ID nowhere control: $sample" -E "$NOWHERE" <<< "$sample"
+done
+expect_match 'G-ID network-framework control' -E "${IMPORT}Network\b" <<< 'import struct Network.NWConnection'
+id_row session '\bURLSession\b' Sources/HegelStreamer/StreamerHTTP.swift Sources/HegelRemoteCore/HTTPClient.swift
+id_row network-framework "${IMPORT}Network\b" Sources/HegelClient/Transport.swift Sources/HegelDiscovery/AmpDiscovery.swift
+id_row tcp-connection '\bNWConnection' Sources/HegelClient/Transport.swift Sources/HegelDiscovery/AmpDiscovery.swift
+id_row header-set 'forHTTPHeaderField' Sources/HegelStreamer/StreamerHTTP.swift Sources/HegelRemoteCore/HTTPClient.swift Sources/HegelRemoteCore/Playback/PlexampDriver.swift
+id_row header-read-all '\ballHTTPHeaderFields\b' Sources/HegelStreamer/EgressPolicy.swift
+id_row soap-envelope '\bSOAP\.envelope\b' Sources/HegelStreamer/StreamerHTTP.swift Sources/HegelStreamer/EgressPolicy.swift
+id_row nowhere "$NOWHERE"
+echo "streamer-gates: G-ID ok ($id_rows rows)"

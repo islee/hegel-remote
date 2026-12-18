@@ -9,7 +9,7 @@
 //   on foreground (a suspended socket is not trustworthy); playback polling stops when the app disconnects (iOS
 //   background) and resumes on reconnect, and the last playback state is dropped with it. The amp broadcasts every change, so state shown here
 //   follows the front panel and other apps too.
-// Dependencies: HegelProtocol, HegelClient, HegelStreamer (StreamerError text), SettingsStore, AmpActions, Playback, CustomButton.
+// Dependencies: HegelProtocol, HegelClient, HegelStreamer (StreamerError and EgressRefusal text), SettingsStore, AmpActions, Playback, CustomButton.
 import Foundation
 import HegelClient
 import HegelProtocol
@@ -276,6 +276,13 @@ public final class AmpController {
     // MARK: Custom buttons
 
     public func run(_ button: CustomButton) {
+        if let host = settings.ampAddress?.host, button.actions.contains(where: { action in
+            if case .http(let spec) = action { return spec.isAddressed(toHost: host) }
+            return false
+        }) {
+            report(HTTPRequestRefusal.ampHost)
+            return
+        }
         let client = self.client
         let http = self.http
         Task { [weak self] in
@@ -298,6 +305,8 @@ public final class AmpController {
         case PlaybackError.badURL(let u): "Bad URL: \(u)"
         case StreamerError.bodyTooLarge: "The device sent more than 1 MiB."
         case CustomButtonError.noConnection: "Not connected to the amplifier."
+        case HTTPRequestRefusal.ampHost: "Custom buttons cannot send HTTP to the amplifier's address."
+        case let refusal as EgressRefusal: refusal.description
         default: error.localizedDescription
         }
     }

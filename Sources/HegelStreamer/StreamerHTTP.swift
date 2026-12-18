@@ -1,9 +1,10 @@
 // StreamerHTTP.swift: the HTTP seam, error type and the closed set of read-only UPnP actions.
 //
 // Purpose: `SOAPClient.call` is the only SOAP sender and accepts only a `ReadAction`, a type with no case that writes.
-//   That closes SOAP calls only: the description and AirPlay GETs go through `StreamerHTTP` directly, and nothing
-//   here stops a future caller from performing another request. scripts/streamer-gates.sh is a backstop (raw values,
-//   a denylist of write names, the CLI's imports of HTTP types); code review is the rest.
+//   That closes SOAP calls only: the description and AirPlay GETs go through `StreamerHTTP` directly.
+//   `URLSessionStreamerHTTP` runs `EgressPolicy.check` before sending, so no caller can send a UPnP write through it.
+//   scripts/streamer-gates.sh is a backstop (raw values, a denylist of write names, the CLI's imports of HTTP types,
+//   the G-ID identifier allowlist) and `EgressPolicy` is the runtime guard; code review is the rest.
 // Context: UPnP faults arrive as HTTP 500 with a SOAP body. Adding a case here means adding a read (Get* or Browse);
 //   the gate fails on a case without an explicit Get*/Browse raw value and on several cases per line. Responses are
 //   capped at `maxBodyBytes` and redirects are refused: a device on the LAN is untrusted input.
@@ -45,6 +46,7 @@ public struct URLSessionStreamerHTTP: StreamerHTTP {
     }
 
     public func perform(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
+        try EgressPolicy.check(request)
         let (data, response) = try await session.data(for: request)
         guard let http = response as? HTTPURLResponse else { throw StreamerError.malformed("not an HTTP response") }
         return (try capped(data), http)
