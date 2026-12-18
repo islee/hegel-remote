@@ -5,7 +5,7 @@ One repository, two layers:
 ```
 Sources/HegelRemoteCore/   the apps' logic layer, a SwiftPM library, no SwiftUI: AmpController, SettingsStore, Skin,
                            InputCatalog, AmpActions, CustomButton, Playback/ (driver protocol + drivers),
-                           ModelCapabilities, WheelDetentTracker, ReadoutText, FontRegistry
+                           Streamer/ (play guard; LibraryBrowser, the read-only media library), ModelCapabilities, WheelDetentTracker, ReadoutText, FontRegistry
 Tests/HegelRemoteCoreTests/ its unit tests (`swift test` on macOS; the same files as a non-hosted simulator bundle)
 Sources/, Tests/ (rest)    HegelKit: protocol, client, discovery, streamer (read-only UPnP/AirPlay), hegelctl, FakeAmp +
                            fakeamp (see Sources/README.md)
@@ -86,11 +86,12 @@ Per the project rule "one small interface, variations as data":
 | Variation | Data type | Where a new one goes |
 |---|---|---|
 | Amp model | `AmpModel` (HegelKit: names, aliases, inputs) + `ModelCapabilities` (app: controls, volume range, support level, notes, `StreamerSpec`) | one row in each table |
-| Amp streamer | `StreamerSpec` in `ModelCapabilities.all` (input, ports, `playVolume: UPnPVolumeBehaviour`) | one field on the model's row; `playVolume` is read only on an exact model-id match |
+| Amp streamer | `StreamerSpec` in `ModelCapabilities.all` (input, ports, `playVolume: UPnPVolumeBehaviour`, `sinkProtocolInfo`: the library's fallback sink) | one field on the model's row; `playVolume` is read only on an exact model-id match |
 | Skin | `Skin` (Codable: colours, readout font, volume control) | a JSON file / pasted JSON; built-ins are the same type |
 | Model icon | `MODELS` in `make_icon.py`, `AppIcons.availableModelIcons`, `ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES` | one entry in each (README "Icons") |
 | Input | `InputSetting` (rename, enable, playback choice: automatic, none or a target) merged by `InputCatalog` | settings UI |
 | Playback target | `PlaybackTarget` enum case + one `PlaybackDriver` | one case + one driver, `PlaybackDrivers.make` |
+| Media server | `SavedMediaServer` (`SettingsStore.mediaServers`) + `KnownServerPath.all` (host-probe paths, verified only) | one saved entry from the Library view, or one `KnownServerPath` row |
 | Custom button | `CustomButton { label, [ButtonAction] }`, `ButtonAction = amp(AmpAction) | http(HTTPRequestSpec)` | settings editor |
 
 Only the H590 is `verified`; the other models are listed as `untested` in the picker (same five IP commands per
@@ -137,6 +138,15 @@ feeds the current input, via a per-input `PlaybackTarget` and a driver per kind:
 - Custom buttons whose HTTP action targets the configured amp's host (any port) are refused before any action runs
   (WG-0): the amp's renderer and its web page share that host. Another name or address for the same device is not
   detected (owner-accepted residual).
+
+### Library (`Sources/HegelRemoteCore/Streamer/MediaServers.swift`, `LibraryBrowser.swift`)
+Read-only DLNA browse; it never reaches the play guard or the renderer writer. `LibraryBrowser` loads one Browse per
+page, only on demand (a container is never scanned ahead; at most 5000 nodes per container), and pages advance by
+the server's NumberReturned. Each track's `res` is chosen by `ResourcePicker`: streamable `http-get` only, then
+those the amp's sink accepts, originals before transcodes, lossless before lossy; a track with none is greyed with the
+reason. The sink is the amp's own `GetProtocolInfo` (model row's streamer, exact model match), read once per amp and
+model, with the row's `sinkProtocolInfo` as fallback. A typed server is refused when it is the amp's host at the amp's
+IP control port (before any request, at add and at every page).
 
 ### Streamer play guard (`Sources/HegelRemoteCore/Streamer/`)
 The directory's own README holds the permit, the single writer, the latch and the gotchas; this section holds the
