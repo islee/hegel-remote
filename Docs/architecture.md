@@ -125,7 +125,8 @@ feeds the current input, via a per-input `PlaybackTarget` and a driver per kind:
   before the choice keep reading the list; `SettingsStore` decodes the list per element.
 - Core's HTTP client (`HTTPClient`, refining HegelStreamer's `StreamerHTTP`) refuses redirects and caps bodies at
   1 MiB, custom-button HTTP actions included: a URL that redirects fails with its 3xx status ("The device answered
-  HTTP 30x.").
+  HTTP 30x."). Both senders also run `EgressPolicy.check` (HegelStreamer) before any byte leaves: it refuses UPnP writes
+  and any SOAPACTION header or body that is not the canonical read envelope.
 
 `QueueHost` (named, not built): whoever advances an album queue: the app (`LocalQueue`, WS7), later an amp-held
 playlist or an AirPlay output; no protocol until a second host exists.

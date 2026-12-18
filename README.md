@@ -21,6 +21,7 @@ plus Siri / Shortcuts. Built around the H590.
   input shows what the amp's streamer plays over UPnP (title, artist, format, position; read-only, no buttons) and an
   "AirPlay in use (hint)" chip.
 - Custom buttons: a label plus an ordered list of actions (amp commands, HTTP requests for e.g. Home Assistant).
+  A button aimed at the amp's own address is refused, and so is a request body containing "soapaction".
 - Skins are data (Silver, Black, OLED built in; paste your own JSON in Settings). The skin follows the system
   theme: Settings > Appearance is System / Light / Dark, with a **light skin** and a **dark skin** (defaults Silver
   and Black; any skin can go in either slot). A single skin chosen in an older version is used for both.
