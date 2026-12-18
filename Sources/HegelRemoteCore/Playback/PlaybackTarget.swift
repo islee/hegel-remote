@@ -51,9 +51,9 @@ public enum PlaybackTarget: Hashable, Sendable, Codable {
         /// Kinds the running platform can drive; the editor offers only these.
         public static var availableHere: [Kind] {
             #if os(macOS)
-            return [.plexamp, .macMediaKeys]
+            return [.plexamp, .macMediaKeys, .ampStreamer]
             #else
-            return [.plexamp]
+            return [.plexamp, .ampStreamer]
             #endif
         }
     }

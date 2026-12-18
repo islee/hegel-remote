@@ -73,10 +73,24 @@ struct InputDetailEditor: View {
                         .autocorrectionDisabled()
                     TextField("Port", text: $form.port)
                 }
+                if form.tag == PlaybackTarget.Kind.ampStreamer.rawValue {
+                    TextField("Description URL (e.g. http://192.168.1.20:38400/description.xml)", text: $form.descriptionURL)
+                        .autocorrectionDisabled()
+                        #if os(iOS)
+                        .textInputAutocapitalization(.never)
+                        .keyboardType(.URL)
+                        #endif
+                    TextField("AirPlay /info URL (optional)", text: $form.airPlayInfoURL)
+                        .autocorrectionDisabled()
+                        #if os(iOS)
+                        .textInputAutocapitalization(.never)
+                        .keyboardType(.URL)
+                        #endif
+                }
             } header: {
                 Text("Playback")
             } footer: {
-                Text("The Hegel IP protocol has no transport commands, so Prev / Play / Next go to the device that feeds this input. Plexamp: its Plex Companion player API on port 32500. Automatic: the amplifier's own default for this input, where the app knows one. None: no Prev / Play / Next for this input.")
+                Text("The Hegel IP protocol has no transport commands, so Prev / Play / Next go to the device that feeds this input. Plexamp: its Plex Companion player API on port 32500. Automatic: the amplifier's own default for this input, where the app knows one. None: no Prev / Play / Next for this input. Amp streamer: read-only now-playing from a UPnP renderer; it sends no commands.")
             }
         }
         .formStyle(.grouped)

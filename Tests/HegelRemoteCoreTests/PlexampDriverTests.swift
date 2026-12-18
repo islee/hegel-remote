@@ -87,7 +87,7 @@ import Testing
         #expect(d.unavailableReason == nil)
         #else
         #expect(d.unavailableReason?.contains("Mac") == true)
-        #expect(PlaybackTarget.Kind.availableHere == [.plexamp])
+        #expect(PlaybackTarget.Kind.availableHere == [.plexamp, .ampStreamer])
         #endif
     }
 
