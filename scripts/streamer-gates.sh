@@ -7,6 +7,8 @@
 #   backs it with a denylist. Run by scripts/verify.sh; exit 0 only when every gate passes.
 # Context: every grep's status is captured: 1 = no match (clean), 0 = match (violation), anything else = gate failure.
 #   Each gate checks that its scan directories exist and hold Swift files, and runs a positive control in the real tree.
+#   The denylist is a backstop, not a proof: a write name built by concatenation, an implicit enum raw value outside
+#   ReadAction or a multi-line literal passes it (a runtime guard is issue #33).
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -26,7 +28,10 @@ expect_match() {  # <what> <grep args...>
   [ "$rc" -eq 0 ] || fail "positive control: $what (grep exit $rc)"
 }
 
-WRITES='"(Play|Pause|Stop|Seek|Next|Previous|Record|SetAVTransportURI|SetNextAVTransportURI|SetPlayMode|SetRecordQualityMode|SetVolume|SetVolumeDB|SetMute|SetLoudness|SelectPreset|CreateObject|DestroyObject|UpdateObject|ImportResource|ExportResource|DeleteResource|StopTransferResource|CreateReference|PrepareForConnection|ConnectionComplete|X_[A-Za-z0-9_]+)"'
+NAMES='(Play|Pause|Stop|Seek|Next|Previous|Record|SetAVTransportURI|SetNextAVTransportURI|SetPlayMode|SetRecordQualityMode|SetVolume|SetVolumeDB|SetMute|SetLoudness|SelectPreset|CreateObject|DestroyObject|UpdateObject|ImportResource|ExportResource|DeleteResource|StopTransferResource|CreateReference|PrepareForConnection|ConnectionComplete|X_[A-Za-z0-9_]+)'
+# A write name as a whole literal ("SetVolume"), or inside one after '#', ':' or '<u:' ("...AVTransport:1#Play",
+# "<u:SetVolume xmlns:u=...">), ending at a non-identifier character.
+WRITES="\"$NAMES\"|\"[^\"]*[#:]$NAMES([^A-Za-z0-9_]|\")"
 
 # --- G-RO -------------------------------------------------------------------------------------------------------
 need_swift_dir Sources/HegelStreamer
@@ -40,6 +45,8 @@ read_file=Sources/HegelStreamer/StreamerHTTP.swift
 body=$(awk '/enum ReadAction/ { inside = 1; next } inside && /^[[:space:]]*}/ { exit } inside' "$read_file")
 multi=$(printf '%s\n' "$body" | grep -E '^[[:space:]]*case[[:space:]].*,' || true)
 [ -z "$multi" ] || fail "ReadAction declares several cases on one line (one case per line): $multi"
+semi=$(printf '%s\n' "$body" | grep -n ';' || true)
+[ -z "$semi" ] || fail "ReadAction body contains ';' (one case per line, no statement separators): $semi"
 raws=$(printf '%s\n' "$body" \
   | grep -Eo 'case[[:space:]]+[A-Za-z0-9_]+[[:space:]]*=[[:space:]]*"[^"]*"' | grep -Eo '"[^"]*"' || true)
 n=$(printf '%s\n' "$raws" | grep -c '"' || true)
@@ -58,10 +65,15 @@ expect_no_match 'hegelctl composes SOAP or HTTP itself' -rnE --include='*.swift'
 
 echo "streamer-gates: G-RO ok ($n read actions)"
 
-# --- G-RO, app side (WS3b): the logic layer and the apps send no UPnP write -----------------------------------
-for d in Sources/HegelRemoteCore Sources/HegelRemoteCore/Playback App App/Views; do need_swift_dir "$d"; done
+# --- G-RO, app side (WS3b): every target the apps link, and the apps, send no UPnP write ----------------------
+# The apps link HegelProtocol, HegelClient, HegelDiscovery, HegelStreamer (checked above) and HegelRemoteCore
+# (project.yml); HegelFakeAmp and fakeamp are dev-only and hold the fake's write handlers.
+APP_SIDE="Sources/HegelProtocol Sources/HegelClient Sources/HegelDiscovery Sources/HegelRemoteCore App"
+for d in $APP_SIDE Sources/HegelRemoteCore/Playback App/Views; do need_swift_dir "$d"; done
 expect_match 'write name in Sources/HegelFakeAmp (control for the app-side denylist)' -rnE --include='*.swift' "$WRITES" Sources/HegelFakeAmp
-expect_no_match 'write action name in HegelRemoteCore or App' -rnE --include='*.swift' "$WRITES" Sources/HegelRemoteCore App
+expect_match 'embedded write name control' -E "$WRITES" <<< 'x = "urn:schemas-upnp-org:service:AVTransport:1#SetVolume"'
+expect_match 'element write name control' -E "$WRITES" <<< 'x = "<u:Play xmlns:u=\"urn\">"'
+expect_no_match 'write action name in an app-linked target or App' -rnE --include='*.swift' "$WRITES" $APP_SIDE
 expect_match 'SOAPACTION in Sources/HegelStreamer (control for the SOAP pattern)' -rniE --include='*.swift' 'soapaction' Sources/HegelStreamer
-expect_no_match 'HegelRemoteCore or App composes SOAP itself' -rniE --include='*.swift' 'SOAP\.|SOAPClient|soapaction' Sources/HegelRemoteCore App
-echo "streamer-gates: G-RO app side ok (HegelRemoteCore, App)"
+expect_no_match 'an app-linked target or App composes SOAP itself' -rniE --include='*.swift' 'SOAP\.|SOAPClient|soapaction' $APP_SIDE
+echo "streamer-gates: G-RO app side ok (HegelProtocol, HegelClient, HegelDiscovery, HegelRemoteCore, App)"
