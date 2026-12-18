@@ -20,7 +20,7 @@ swift run fakeamp --renderer                 # + a UPnP renderer on 127.0.0.1:38
 swift run hegelctl --host <ip> --no-keepalive status   # a read-only check against a real amp (TCP 50001)
 swift run hegelctl upnp status --host <ip>   # a second read-only check: the renderer's UPnP and AirPlay state (HTTP GET and read-only SOAP)
 swift run hegelctl upnp browse --url <description url> [objectID]   # one page of a DLNA media server (read-only Browse)
-bash scripts/streamer-gates.sh                # static G-RO gate: HegelStreamer sends no UPnP write; verify.sh runs it
+bash scripts/streamer-gates.sh                # static G-RO gate: no app-linked code or hegelctl sends a UPnP write; verify.sh runs it
 
 xcodegen generate                            # project.yml -> HegelRemote.xcodeproj (generated, not tracked)
 xcodebuild -scheme HegelRemote    -destination 'generic/platform=iOS Simulator' build CODE_SIGNING_ALLOWED=NO
