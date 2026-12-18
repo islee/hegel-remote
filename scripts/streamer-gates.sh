@@ -12,7 +12,9 @@
 #   is refused here. The string denylist is a backstop, not a proof (concatenation, implicit raw values outside
 #   ReadAction and multi-line literals pass it), and it is FROZEN (owner, 2026-12-18): it gets no new pattern, and a
 #   bypass found from now on deletes it, never a patch. The runtime guard is EgressPolicy (Sources/HegelStreamer), run
-#   by both read senders; G-ID below is a network-API tripwire (not a proof).
+#   by both read senders; G-ID below is a network-API tripwire (not a proof). Since WS4 the apps send UPnP writes
+#   through exactly one file, the play guard's RendererTransport.swift: it is exempt by full path from the two frozen
+#   app-side lines, allowlisted in three G-ID rows, and its permit and own-session tokens get G-ID rows of their own.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -30,6 +32,19 @@ expect_match() {  # <what> <grep args...>
   local what=$1 rc=0; shift
   grep -q "$@" || rc=$?
   [ "$rc" -eq 0 ] || fail "positive control: $what (grep exit $rc)"
+}
+# WS4 (Revision 2): the renderer writer is the one file that legitimately holds write names and SOAP composition. It is
+# exempted from the two frozen app-side lines by its full path (a post-filter on grep -rn output, never --exclude by
+# basename); the patterns are unchanged. The exempt file must itself match (the control): a stale exemption fails.
+WRITER=Sources/HegelRemoteCore/Streamer/RendererTransport.swift
+expect_no_match_except() {  # <what> <exempt path> <grep -rn args...>
+  local what=$1 exempt=$2 rc=0 hits bad; shift 2
+  hits=$(grep "$@") || rc=$?
+  [ "$rc" -le 1 ] || fail "$what (grep exit $rc)"
+  printf '%s\n' "$hits" | awk -F: -v ok="$exempt" '$1 == ok { found = 1 } END { exit !found }' \
+    || fail "positive control: $what: the unfiltered grep does not hit the exempt $exempt (drop the exemption)"
+  bad=$(printf '%s\n' "$hits" | awk -F: -v ok="$exempt" 'NF > 1 && $1 != ok')
+  [ -z "$bad" ] || fail "$what: $bad"
 }
 
 # FROZEN (owner, 2026-12-18): see the header.
@@ -91,14 +106,14 @@ expect_match 'Unicode-escape control' -E "$ESCAPED_ASCII" <<< 'x = "\u{53}etVolu
 expect_match 'escaped-delimiter control' -E "$ESCAPED_ASCII" <<< 'x = "urn:x:1\u{23}SetVolume"'
 expect_match 'raw-string escape control' -E "$ESCAPED_ASCII" <<< 'x = #"\#u{53}etVolume"#'
 # FROZEN (owner, 2026-12-18): see the header.
-expect_no_match 'write action name in an app-linked target or App' -rnE --include='*.swift' "$WRITES" $APP_SIDE
+expect_no_match_except 'write action name in an app-linked target or App' "$WRITER" -rnE --include='*.swift' "$WRITES" $APP_SIDE
 expect_no_match 'Unicode-escaped ASCII in an app-linked target or App' -rnE --include='*.swift' "$ESCAPED_ASCII" $APP_SIDE
 nonswift=$(find $APP_SIDE Sources/HegelStreamer Sources/hegelctl -type f \( -iname '*.m' -o -iname '*.mm' -o -iname '*.c' \
   -o -iname '*.cc' -o -iname '*.cpp' -o -iname '*.cxx' -o -iname '*.c++' -o -iname '*.h' -o -iname '*.hpp' -o -iname '*.s' \
   -o -iname '*.metal' \)) || fail "find failed while looking for non-Swift sources"
 [ -z "$nonswift" ] || fail "non-Swift source in an app-linked target (the denylist scans Swift only): $nonswift"
 expect_match 'SOAPACTION in Sources/HegelStreamer (control for the SOAP pattern)' -rniE --include='*.swift' 'soapaction' Sources/HegelStreamer
-expect_no_match 'an app-linked target or App composes SOAP itself' -rniE --include='*.swift' 'SOAP\.|SOAPClient|soapaction' $APP_SIDE
+expect_no_match_except 'an app-linked target or App composes SOAP itself' "$WRITER" -rniE --include='*.swift' 'SOAP\.|SOAPClient|soapaction' $APP_SIDE
 echo "streamer-gates: G-RO app side ok (HegelProtocol, HegelClient, HegelDiscovery, HegelRemoteCore, App)"
 # --- G-ID: network-API tripwire (write-guard-study design G; owner, 2026-12-18) --------------------------------
 # Which files may name a network, header or SOAP-composer API, so that a new network site is a reviewed decision.
@@ -110,9 +125,12 @@ echo "streamer-gates: G-RO app side ok (HegelProtocol, HegelClient, HegelDiscove
 ID_SCAN="Sources/HegelProtocol Sources/HegelClient Sources/HegelDiscovery Sources/HegelStreamer Sources/HegelRemoteCore Sources/hegelctl App"
 for d in $ID_SCAN; do need_swift_dir "$d"; done
 id_rows=0
-id_row() {  # <rule> <ERE> [allowed file...]
-  local rule=$1 re=$2 rc=0 hits bad f; shift 2
-  hits=$(grep -rnE --include='*.swift' "$re" $ID_SCAN) || rc=$?
+id_row() {  # <rule> <ERE> [allowed file...], over $ID_SCAN
+  id_row_in "$ID_SCAN" "$@"
+}
+id_row_in() {  # <scan list> <rule> <ERE> [allowed file...]
+  local scan=$1 rule=$2 re=$3 rc=0 hits bad f; shift 3
+  hits=$(grep -rnE --include='*.swift' "$re" $scan) || rc=$?
   [ "$rc" -le 1 ] || fail "G-ID $rule: grep exit $rc"
   bad=$(printf '%s\n' "$hits" | awk -F: -v ok=" $* " 'NF > 1 && index(ok, " " $1 " ") == 0')
   [ -z "$bad" ] || fail "G-ID $rule: identifier outside its allowlisted files (send through a read sender, or add a reviewed row: owner ask): $bad"
@@ -138,11 +156,20 @@ for sample in 'import struct Network.NWConnection' 'internal import Network' 'pu
   expect_match "G-ID network-framework control: $sample" -E "${IMPORT}Network\b" <<< "$sample"
 done
 expect_no_match 'G-ID network-framework negative control: import NetworkExtras' -E "${IMPORT}Network\b" <<< 'import NetworkExtras'
-id_row session '\bURLSession\b' Sources/HegelStreamer/StreamerHTTP.swift Sources/HegelRemoteCore/HTTPClient.swift
+id_row session '\bURLSession\b' Sources/HegelStreamer/StreamerHTTP.swift Sources/HegelRemoteCore/HTTPClient.swift "$WRITER"
 id_row network-framework "${IMPORT}Network\b" Sources/HegelClient/Transport.swift Sources/HegelDiscovery/AmpDiscovery.swift
 id_row tcp-connection '\bNWConnection' Sources/HegelClient/Transport.swift Sources/HegelDiscovery/AmpDiscovery.swift
-id_row header-set 'forHTTPHeaderField' Sources/HegelStreamer/StreamerHTTP.swift Sources/HegelRemoteCore/HTTPClient.swift Sources/HegelRemoteCore/Playback/PlexampDriver.swift
+id_row header-set 'forHTTPHeaderField' Sources/HegelStreamer/StreamerHTTP.swift Sources/HegelRemoteCore/HTTPClient.swift Sources/HegelRemoteCore/Playback/PlexampDriver.swift "$WRITER"
 id_row header-read-all '\ballHTTPHeaderFields\b' Sources/HegelStreamer/EgressPolicy.swift
-id_row soap-envelope '\bSOAP\.envelope\b' Sources/HegelStreamer/StreamerHTTP.swift Sources/HegelStreamer/EgressPolicy.swift
+id_row soap-envelope '\bSOAP\.envelope\b' Sources/HegelStreamer/StreamerHTTP.swift Sources/HegelStreamer/EgressPolicy.swift "$WRITER"
 id_row nowhere "$NOWHERE"
+# WS4 tokens (Revision 2, replacing G-TOKEN): a PlayPermit is constructed only in PlayGuard.swift, an OwnSession only in
+# PushLedger.swift, and neither type is extended anywhere (an extension initializer could assign its stored property).
+# Tests are scanned too. `.init(...)` by inference is not grep-visible; the fileprivate init makes it a compile error.
+TOKEN_SCAN="$ID_SCAN Tests"
+need_swift_dir Tests/HegelRemoteCoreTests
+id_row_in "$TOKEN_SCAN" play-permit-init '\bPlayPermit\(' Sources/HegelRemoteCore/Streamer/PlayGuard.swift
+id_row_in "$TOKEN_SCAN" own-session-init '\bOwnSession\(' Sources/HegelRemoteCore/Streamer/PushLedger.swift
+expect_match 'G-ID token-extension control' -E '\bextension[[:space:]]+([A-Za-z0-9_]+\.)?(PlayPermit|OwnSession)\b' <<< 'extension HegelRemoteCore.PlayPermit {'
+id_row_in "$TOKEN_SCAN" token-extension '\bextension[[:space:]]+([A-Za-z0-9_]+\.)?(PlayPermit|OwnSession)\b'
 echo "streamer-gates: G-ID ok ($id_rows rows)"

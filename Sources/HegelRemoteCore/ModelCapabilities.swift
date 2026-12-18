@@ -3,7 +3,8 @@
 // Purpose: HegelKit's `AmpModel` holds the protocol-side table (names, aliases, inputs). This adds what the
 //   app needs to lay out controls for a model: which controls exist, the volume range, support level and notes.
 //   Adding H390/H190/H95/Röst support later is a change to this table, not to a view. The streamer row is data
-//   too: `.automatic` on a model's streamer input resolves through `StreamerSpec` to the read-only amp-streamer target.
+//   too: `.automatic` on a model's streamer input resolves through `StreamerSpec` to the read-only amp-streamer target,
+//   and `StreamerSpec.playVolume` is the play guard's policy, looked up only by `exactMatch` (no H590 fallback).
 // Context: every Hegel IP-control sheet in our sources exposes the same five commands (p/i/v/m/r), so all
 //   models get the same controls; only the H590 was verified against a live amp. The others are listed as
 //   "untested" so the picker can show them, and the UI says so.
@@ -22,19 +23,29 @@ public enum SupportLevel: String, Sendable, Codable {
     case untested
 }
 
+/// What a Play on the amp's renderer does to the amp's volume (measured per model at the sitting, WS9). The play guard
+/// syncs before every Play whatever the value; the value only gates whether it may run: `.unsafe` never, `.unmeasured`
+/// only while the user switched experimental streamer playback on for this session.
+public enum UPnPVolumeBehaviour: String, Sendable, Codable, CaseIterable {
+    case unmeasured, inert, followsAtPlay, followsAtSet, unsafe
+}
+
 /// The amp's own UPnP renderer and AirPlay `/info` (H590 values observed live, Docs/capabilities.md). `input` is the
-/// amp input the streamer feeds.
+/// amp input the streamer feeds; `playVolume` is read by the play guard only on an exact model-id match (C7).
 public struct StreamerSpec: Hashable, Sendable {
     public let input: Int
     public let descriptionPort: Int
     public let descriptionPath: String
     public let airPlayInfoPort: Int
+    public let playVolume: UPnPVolumeBehaviour
 
-    public init(input: Int, descriptionPort: Int, descriptionPath: String, airPlayInfoPort: Int) {
+    public init(input: Int, descriptionPort: Int, descriptionPath: String, airPlayInfoPort: Int,
+                playVolume: UPnPVolumeBehaviour = .unmeasured) {
         self.input = input
         self.descriptionPort = descriptionPort
         self.descriptionPath = descriptionPath
         self.airPlayInfoPort = airPlayInfoPort
+        self.playVolume = playVolume
     }
 }
 
@@ -106,6 +117,13 @@ public struct ModelCapabilities: Hashable, Sendable {
 
     public static func capabilities(for modelID: String) -> ModelCapabilities {
         all.first { $0.modelID == modelID.lowercased() } ?? all[0]
+    }
+
+    /// The row whose id is exactly `modelID`, with no fallback: the play guard's policy never comes from the H590 row
+    /// that `capabilities(for:)` returns for an unknown id (C7).
+    public static func exactMatch(_ modelID: String?, in table: [ModelCapabilities] = all) -> ModelCapabilities? {
+        guard let modelID else { return nil }
+        return table.first { $0.modelID == modelID }
     }
 
     /// What `.automatic` means for `input` on this model: the amp's streamer on its streamer input, else nothing.

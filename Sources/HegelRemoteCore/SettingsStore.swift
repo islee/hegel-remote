@@ -6,6 +6,11 @@
 //   process. Scalars are stored under plain keys so launch arguments (`-lightSkinID silver`) override them, which
 //   the screenshot script relies on; collections are JSON blobs.
 //   Input settings decode per element, so one unreadable entry costs that entry, not the list.
+//   The streamer play guard's state (volume ceiling, latch, last own stream) is one JSON blob read only when no
+//   overriding domain (launch arguments, registration, global) holds its key: there, and for an unreadable blob, it
+//   reads as latched with the ceiling at the model's minimum, so no launch argument can raise the ceiling or clear
+//   the latch. The experimental streamer Play
+//   switch is deliberately not persisted (it lives in `AmpController` memory, off at every launch).
 // Dependencies: Foundation, HegelProtocol, the Core model types.
 import Foundation
 import HegelProtocol
@@ -24,6 +29,8 @@ public final class SettingsStore {
         static let iconChoice = "iconChoice", iconFollowsModel = "iconFollowsModel"
         static let inputSettings = "inputSettings", customButtons = "customButtons", userSkins = "userSkins"
         static let plexClientID = "plexClientID"
+        // One JSON blob, never plain scalars: a `-key value` launch argument must not raise the ceiling or clear the latch.
+        static let streamerGuard = "streamerGuard"
     }
 
     private let defaults: UserDefaults
@@ -81,6 +88,11 @@ public final class SettingsStore {
     /// Stable Plex Companion client identifier for this install.
     public let plexClientID: String
 
+    /// The play guard's persisted state (`StreamerGuardSettings`); the experimental Play switch is not here (C6).
+    private var streamerGuard: StreamerGuardSettings {
+        didSet { store(streamerGuard, key: Key.streamerGuard) }
+    }
+
     public init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
         if let host = defaults.string(forKey: Key.ampHost), !host.isEmpty {
@@ -102,6 +114,7 @@ public final class SettingsStore {
         // First launch ships one example preset; an emptied list stays empty (the key then holds `[]`).
         customButtons = Self.load([CustomButton].self, key: Key.customButtons, from: defaults) ?? [.exampleLateNight]
         userSkins = Self.load([Skin].self, key: Key.userSkins, from: defaults) ?? []
+        streamerGuard = Self.loadStreamerGuard(from: defaults)
         if let id = defaults.string(forKey: Key.plexClientID) {
             plexClientID = id
         } else {
@@ -130,6 +143,40 @@ public final class SettingsStore {
     public var model: AmpModel { ampAddress?.model ?? .h590 }
 
     public var capabilities: ModelCapabilities { ModelCapabilities.capabilities(for: model.id) }
+
+    // MARK: Streamer play guard
+
+    /// The highest amp volume at which the app starts the amp's streamer (C2, owner default 70), clamped to the model's
+    /// volume range.
+    public var maxStreamerPlayVolume: Int {
+        get { clampToVolumeRange(streamerGuard.maxPlayVolume) }
+        set { streamerGuard.maxPlayVolume = clampToVolumeRange(newValue) }
+    }
+
+    /// Set by the play guard after a volume excursion; streamer playback stays off until the user clears it.
+    public var streamerPlayLatch: PlayRefusal? {
+        get { streamerGuard.latch }
+        set { streamerGuard.latch = newValue }
+    }
+
+    /// The last stream this app started on the amp's renderer (`PushLedger`).
+    public var lastOwnStreamURI: String? {
+        get { streamerGuard.lastOwnStreamURI }
+        set { streamerGuard.lastOwnStreamURI = newValue }
+    }
+
+    /// The guard's policy for one start. The behaviour and the streamer input come only from an exact model-id row
+    /// (C7): an unknown id, which `capabilities` maps to the H590, is `.unmeasured` with no streamer input.
+    public func streamerPlayPolicy(allowUnmeasured: Bool) -> PlayPolicy {
+        let streamer = ModelCapabilities.exactMatch(ampAddress?.modelID)?.streamer
+        return PlayPolicy(behaviour: streamer?.playVolume ?? .unmeasured, streamerInput: streamer?.input,
+                          ceiling: maxStreamerPlayVolume, allowUnmeasured: allowUnmeasured, latched: streamerPlayLatch != nil)
+    }
+
+    private func clampToVolumeRange(_ value: Int) -> Int {
+        let range = capabilities.volumeRange
+        return min(range.upperBound, max(range.lowerBound, value))
+    }
 
     public var inputs: [InputItem] { InputCatalog.items(model: model, settings: inputSettings) }
 
@@ -189,6 +236,18 @@ public final class SettingsStore {
         return migrated
     }
 
+    /// Absent: the defaults. Present but unreadable, or present in a domain that overrides the app's own (a launch
+    /// argument, the registration domain, the global domain): latched with the ceiling at the model's minimum, so a bad
+    /// or injected value can only switch streamer playback off, never raise the ceiling or clear the latch.
+    private static func loadStreamerGuard(from defaults: UserDefaults) -> StreamerGuardSettings {
+        let unreadable = StreamerGuardSettings(maxPlayVolume: 0, latch: .settingsUnreadable)
+        let overriding = [UserDefaults.argumentDomain, UserDefaults.registrationDomain].map { defaults.volatileDomain(forName: $0) }
+            + [defaults.persistentDomain(forName: UserDefaults.globalDomain) ?? [:]]
+        guard !overriding.contains(where: { $0[Key.streamerGuard] != nil }) else { return unreadable }
+        guard defaults.object(forKey: Key.streamerGuard) != nil else { return StreamerGuardSettings() }
+        return load(StreamerGuardSettings.self, key: Key.streamerGuard, from: defaults) ?? unreadable
+    }
+
     private struct LossyElement<T: Decodable>: Decodable {
         let value: T?
         init(from decoder: any Decoder) { value = try? T(from: decoder) }
@@ -197,5 +256,27 @@ public final class SettingsStore {
     private static func load<T: Decodable>(_ type: T.Type, key: String, from defaults: UserDefaults) -> T? {
         guard let data = defaults.data(forKey: key) else { return nil }
         return try? JSONDecoder().decode(type, from: data)
+    }
+}
+
+/// The play guard's persisted state, stored as one JSON value (see `SettingsStore.Key.streamerGuard`).
+/// A missing field takes its default, so a field added later does not make every stored value unreadable (latched);
+/// a present field that does not decode (an unknown latch reason, a wrong type) still fails the whole value.
+struct StreamerGuardSettings: Codable, Equatable, Sendable {
+    var maxPlayVolume = 70
+    var latch: PlayRefusal?
+    var lastOwnStreamURI: String?
+
+    init(maxPlayVolume: Int = 70, latch: PlayRefusal? = nil, lastOwnStreamURI: String? = nil) {
+        self.maxPlayVolume = maxPlayVolume
+        self.latch = latch
+        self.lastOwnStreamURI = lastOwnStreamURI
+    }
+
+    init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        maxPlayVolume = try c.decodeIfPresent(Int.self, forKey: .maxPlayVolume) ?? 70
+        latch = try c.decodeIfPresent(PlayRefusal.self, forKey: .latch)
+        lastOwnStreamURI = try c.decodeIfPresent(String.self, forKey: .lastOwnStreamURI)
     }
 }
