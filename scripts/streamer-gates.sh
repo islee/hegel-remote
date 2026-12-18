@@ -8,7 +8,8 @@
 # Context: every grep's status is captured: 1 = no match (clean), 0 = match (violation), anything else = gate failure.
 #   Each gate checks that its scan directories exist and hold Swift files, and runs a positive control (in the real
 #   tree, or inline where the tree has no instance). ReadAction's raw values are also asserted by a unit test over
-#   `ReadAction.allCases` (HegelStreamerTests), which no source layout can fool.
+#   the compiler-synthesised `ReadAction.allCases` (HegelStreamerTests); a hand-written `allCases` in HegelStreamer
+#   is refused here. The denylist is a backstop and can be beaten on purpose; the runtime guard is issue #33.
 #   The denylist is a backstop, not a proof: a write name built by concatenation, an implicit enum raw value outside
 #   ReadAction or a multi-line literal passes it (a runtime guard is issue #33).
 set -euo pipefail
@@ -35,8 +36,9 @@ NAMES='(Play|Pause|Stop|Seek|Next|Previous|Record|SetAVTransportURI|SetNextAVTra
 # "<u:SetVolume xmlns:u=...", "<SetVolume xmlns=...") ending at a non-identifier character, or any Set* action
 # there (services and versions the list does not name).
 WRITES="\"$NAMES\"|\"[^\"]*[#:<]$NAMES([^A-Za-z0-9_]|\")|\"[^\"]*[#:<]Set[A-Z]"
-# A Unicode escape of an ASCII letter spells a write name with no literal to match ("\u{53}etVolume").
-ESCAPED_ASCII='\\u\{0*(4[1-9A-Fa-f]|5[0-9Aa]|6[1-9A-Fa-f]|7[0-9Aa])\}'
+# A Unicode escape of any printable ASCII character (a letter, '_', or a delimiter such as '#', ':' or '<'), also in
+# raw-string form ("\#u{..}"), spells a write name with no literal to match ("\u{53}etVolume", ":1\u{23}SetVolume").
+ESCAPED_ASCII='\\#*u\{0*[2-7][0-9A-Fa-f]\}'
 
 # --- G-RO -------------------------------------------------------------------------------------------------------
 need_swift_dir Sources/HegelStreamer
@@ -63,7 +65,8 @@ bad=$(printf '%s\n' "$raws" | grep -Ev '^"(Get[A-Za-z0-9]*|Browse)"$' || true)
 
 # (b) denylist backstop over the read-only target and the CLI.
 expect_no_match 'write action name in HegelStreamer or hegelctl' -rnE --include='*.swift' "$WRITES" Sources/HegelStreamer Sources/hegelctl
-expect_no_match 'Unicode-escaped ASCII letter in HegelStreamer or hegelctl' -rnE --include='*.swift' "$ESCAPED_ASCII" Sources/HegelStreamer Sources/hegelctl
+expect_no_match 'Unicode-escaped ASCII in HegelStreamer or hegelctl' -rnE --include='*.swift' "$ESCAPED_ASCII" Sources/HegelStreamer Sources/hegelctl
+expect_no_match 'hand-written allCases in HegelStreamer (ReadActionTests needs the synthesised one)' -rnw --include='*.swift' 'allCases' Sources/HegelStreamer
 
 # (c) the CLI calls reader methods only: no SOAP codec, raw HTTP or URLSession of its own.
 expect_match 'perform( in Sources/HegelStreamer (control for the CLI pattern)' -rnE --include='*.swift' '\.perform\(' Sources/HegelStreamer
@@ -82,9 +85,13 @@ expect_match 'element write name control' -E "$WRITES" <<< 'x = "<u:Play xmlns:u
 expect_match 'default-namespace element control' -E "$WRITES" <<< 'x = "<SetVolume xmlns=\"urn\">"'
 expect_match 'unlisted Set* action control' -E "$WRITES" <<< 'x = "urn:schemas-upnp-org:service:RenderingControl:2#SetStateVariables"'
 expect_match 'Unicode-escape control' -E "$ESCAPED_ASCII" <<< 'x = "\u{53}etVolume"'
+expect_match 'escaped-delimiter control' -E "$ESCAPED_ASCII" <<< 'x = "urn:x:1\u{23}SetVolume"'
+expect_match 'raw-string escape control' -E "$ESCAPED_ASCII" <<< 'x = #"\#u{53}etVolume"#'
 expect_no_match 'write action name in an app-linked target or App' -rnE --include='*.swift' "$WRITES" $APP_SIDE
-expect_no_match 'Unicode-escaped ASCII letter in an app-linked target or App' -rnE --include='*.swift' "$ESCAPED_ASCII" $APP_SIDE
-nonswift=$(find $APP_SIDE Sources/HegelStreamer -type f \( -name '*.m' -o -name '*.mm' -o -name '*.c' -o -name '*.cc' -o -name '*.cpp' -o -name '*.h' -o -name '*.s' \) || true)
+expect_no_match 'Unicode-escaped ASCII in an app-linked target or App' -rnE --include='*.swift' "$ESCAPED_ASCII" $APP_SIDE
+nonswift=$(find $APP_SIDE Sources/HegelStreamer Sources/hegelctl -type f \( -iname '*.m' -o -iname '*.mm' -o -iname '*.c' \
+  -o -iname '*.cc' -o -iname '*.cpp' -o -iname '*.cxx' -o -iname '*.c++' -o -iname '*.h' -o -iname '*.hpp' -o -iname '*.s' \
+  -o -iname '*.metal' \)) || fail "find failed while looking for non-Swift sources"
 [ -z "$nonswift" ] || fail "non-Swift source in an app-linked target (the denylist scans Swift only): $nonswift"
 expect_match 'SOAPACTION in Sources/HegelStreamer (control for the SOAP pattern)' -rniE --include='*.swift' 'soapaction' Sources/HegelStreamer
 expect_no_match 'an app-linked target or App composes SOAP itself' -rniE --include='*.swift' 'SOAP\.|SOAPClient|soapaction' $APP_SIDE
