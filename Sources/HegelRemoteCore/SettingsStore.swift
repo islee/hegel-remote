@@ -1,7 +1,8 @@
 // SettingsStore.swift: everything the app persists, as one observable object over UserDefaults.
 //
 // Purpose: a single source of truth for the remembered amp, skin choice, control choice, input settings,
-//   custom buttons and user skins. Views bind to it; intents read it; tests give it an isolated suite.
+//   custom buttons, user skins and media servers (a JSON list, decoded per element; URLs re-validated on load).
+//   Views bind to it; intents read it; tests give it an isolated suite.
 // Context: free-account signing (no App Groups), so plain UserDefaults is enough: intents run inside the app
 //   process. Scalars are stored under plain keys so launch arguments (`-lightSkinID silver`) override them, which
 //   the screenshot script relies on; collections are JSON blobs.
@@ -29,6 +30,7 @@ public final class SettingsStore {
         static let iconChoice = "iconChoice", iconFollowsModel = "iconFollowsModel"
         static let inputSettings = "inputSettings", customButtons = "customButtons", userSkins = "userSkins"
         static let plexClientID = "plexClientID"
+        static let mediaServers = "mediaServers"
         // One JSON blob, never plain scalars: a `-key value` launch argument must not raise the ceiling or clear the latch.
         static let streamerGuard = "streamerGuard"
     }
@@ -85,6 +87,10 @@ public final class SettingsStore {
         didSet { store(userSkins, key: Key.userSkins) }
     }
 
+    public var mediaServers: [SavedMediaServer] {
+        didSet { store(mediaServers, key: Key.mediaServers) }
+    }
+
     /// Stable Plex Companion client identifier for this install.
     public let plexClientID: String
 
@@ -114,6 +120,8 @@ public final class SettingsStore {
         // First launch ships one example preset; an emptied list stays empty (the key then holds `[]`).
         customButtons = Self.load([CustomButton].self, key: Key.customButtons, from: defaults) ?? [.exampleLateNight]
         userSkins = Self.load([Skin].self, key: Key.userSkins, from: defaults) ?? []
+        mediaServers = Self.load([LossyElement<SavedMediaServer>].self, key: Key.mediaServers, from: defaults)?
+            .compactMap(\.value).filter { PlaybackChoiceForm.httpURL($0.descriptionURL) == $0.descriptionURL } ?? []
         streamerGuard = Self.loadStreamerGuard(from: defaults)
         if let id = defaults.string(forKey: Key.plexClientID) {
             plexClientID = id

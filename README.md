@@ -27,6 +27,10 @@ plus Siri / Shortcuts. Built around the H590.
   syncs the streamer's volume to the amp's, reads both back, and watches the amp for a jump afterwards (restore, stop,
   latch). Experimental and off at every launch; refused above the streamer volume limit (default 70). See
   `Docs/architecture.md` "Streamer play guard".
+- Library (read-only): add a DLNA media server by host (Plex's DLNA server is found by host) or by its full
+  description URL, then browse its containers a page at a time (a window on the Mac, a sheet on iOS). Tracks show
+  title, artist · album, format and duration; a greyed track is a format the amp cannot play. Nothing is played or
+  sent: the library only reads the server, and reads the amp's renderer once for what it accepts.
 - Skins are data (Silver, Black, OLED built in; paste your own JSON in Settings). The skin follows the system
   theme: Settings > Appearance is System / Light / Dark, with a **light skin** and a **dark skin** (defaults Silver
   and Black; any skin can go in either slot). A single skin chosen in an older version is used for both.
@@ -128,7 +132,7 @@ Run the `HegelRemoteMac` scheme in Xcode, or build and copy `hegel-remote.app` f
 every change like the real amp). In the iOS simulator or the Mac app enter `127.0.0.1` in *Or enter the address*.
 `--advertise` adds a Bonjour record so discovery finds it from this Mac (it also shows a bogus "H590" in every
 AirPlay picker on the LAN while running, so it is off by default). `--port <n>` changes the port; the app accepts
-`host:port`. `--renderer` adds a UPnP renderer on `127.0.0.1:38400` (`--volume-mode` picks how it moves the amp's volume); `hegelctl upnp status --url http://127.0.0.1:38400/description.xml --airplay-info http://127.0.0.1:38400/info` reads it. `--media-server [port]` adds a DLNA media server with a synthetic tree on `127.0.0.1:32469`; `hegelctl upnp browse --url http://127.0.0.1:32469/DeviceDescription.xml` reads it.
+`host:port`. `--renderer` adds a UPnP renderer on `127.0.0.1:38400` (`--volume-mode` picks how it moves the amp's volume); `hegelctl upnp status --url http://127.0.0.1:38400/description.xml --airplay-info http://127.0.0.1:38400/info` reads it. `--media-server [port]` adds a DLNA media server with a synthetic tree on `127.0.0.1:32469`; `hegelctl upnp browse --url http://127.0.0.1:32469/DeviceDescription.xml` reads it. To try the Library, run `swift run fakeamp --media-server`, then add `http://127.0.0.1:32469/DeviceDescription.xml`.
 
 Screenshots in `Docs/screenshots/` are made with `Docs/screenshots/make.sh` against `fakeamp`.
 
