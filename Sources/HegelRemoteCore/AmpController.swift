@@ -15,7 +15,7 @@
 //   a Siri or Shortcuts volume change inside a window is not noted and trips restore, stop and latch (the safe
 //   direction). `allowStreamerPlay` is session-only by design: never persisted, off at every launch (C6).
 // Dependencies: HegelProtocol, HegelClient, HegelStreamer (StreamerError and EgressRefusal text), SettingsStore, AmpActions,
-//   Playback, CustomButton, Streamer (PlayGuard, PushLedger, RendererTransport).
+//   Playback, CustomButton (its runner refuses HTTP to the amp host; `run(_:)` only reports it), Streamer (PlayGuard, PushLedger, RendererTransport).
 import Foundation
 import HegelClient
 import HegelProtocol
@@ -314,13 +314,7 @@ public final class AmpController {
     // MARK: Custom buttons
 
     public func run(_ button: CustomButton) {
-        if let host = settings.ampAddress?.host, button.actions.contains(where: { action in
-            if case .http(let spec) = action { return spec.isAddressed(toHost: host) }
-            return false
-        }) {
-            report(HTTPRequestRefusal.ampHost)
-            return
-        }
+        let ampHost = settings.ampAddress?.host
         let client = self.client
         let http = self.http
         let ampActions = button.actions.compactMap { action -> AmpAction? in
@@ -331,7 +325,7 @@ public final class AmpController {
         let playGuard = self.playGuard
         Task { [weak self] in
             if let note { await playGuard.noteAppVolume(note) }
-            do { try await CustomButtonRunner.run(button, amp: client, http: http) } catch { self?.report(error) }
+            do { try await CustomButtonRunner.run(button, amp: client, ampHost: ampHost, http: http) } catch { self?.report(error) }
         }
     }
 
