@@ -3,7 +3,7 @@
 // Purpose: answers the description, the AVTransport / RenderingControl / ConnectionManager actions the app will use, and
 //   the AirPlay `/info` plist, and moves `FakeAmp`'s volume the way the H590 might (five volume modes, because the real
 //   behaviour is unmeasured: at the Play request, on reaching PLAYING, at SetVolume, or when the amp selects the streamer
-//   input, from a packet or the front panel), all logged to the shared `EventLog` so tests assert on cross-device order.
+//   input, from a packet or the front panel; at once or `moveLag` later), all logged to the shared `EventLog` so tests assert on cross-device order.
 // Context: development only; Apple-only. Never imports HegelStreamer: requests are read with a private XML parser and
 //   replies come from the literal templates below, so a test that reads the fake through `RendererReader` checks two
 //   independent codecs. `/info` is served on this renderer's own port, never 7000 (on a Mac, 7000 is the Mac's own
@@ -22,6 +22,8 @@ public final class FakeRenderer: @unchecked Sendable {
         public var initialVolume = 20
         public var startsOnSetURI = false
         public var playingDelay: TimeInterval = 0
+        /// How long after its trigger a follow mode moves the amp (0: at once, before the triggering reply).
+        public var moveLag: TimeInterval = 0
         public var clearsURIAtEnd = false
         public var trackDuration: TimeInterval = 180
         public var failing: Set<String> = []
@@ -54,6 +56,7 @@ public final class FakeRenderer: @unchecked Sendable {
     private var hook: (@Sendable (Request) -> Void)?
     private var clock: Task<Void, Never>?
     private var playGeneration = 0
+    private var stopped = false
 
     private init(amp: FakeAmp?, events: EventLog, options: Options) {
         self.amp = amp
@@ -71,7 +74,7 @@ public final class FakeRenderer: @unchecked Sendable {
         }
         if let amp, options.volumeMode == .followsAtInputSelect {
             amp.setPacketObserver { [weak renderer] packet in
-                if packet == "-i.\(options.streamerInput)" { renderer?.moveAmp() }
+                if packet == "-i.\(options.streamerInput)" { renderer?.followMove() }
             }
         }
         if options.realtimeClock {
@@ -103,7 +106,7 @@ public final class FakeRenderer: @unchecked Sendable {
 
     public func stop() {
         clock?.cancel()
-        locked { playGeneration += 1 }
+        locked { playGeneration += 1; stopped = true }
         amp?.setPacketObserver(nil)
         listener.stop()
     }
@@ -138,6 +141,16 @@ public final class FakeRenderer: @unchecked Sendable {
     private func setState(_ state: String) {
         transport = state
         events.append(.renderer, .changed, "state \(state)")
+    }
+
+    /// A follow mode's move: now, or `moveLag` later. A lagged move is dropped only by `stop()`; a renderer Stop does
+    /// not cancel it (the adversarial reading of an unmeasured module). Callers do not hold `lock`.
+    private func followMove() {
+        guard options.moveLag > 0 else { return moveAmp() }
+        DispatchQueue.global().asyncAfter(deadline: .now() + options.moveLag) { [weak self] in
+            guard let self, !locked({ stopped }) else { return }
+            moveAmp()
+        }
     }
 
     /// Moves the amp to the UPnP volume (plus offset) as it is now, not as it was at the trigger. Not atomic with the
@@ -185,7 +198,7 @@ public final class FakeRenderer: @unchecked Sendable {
         var ampMove = false
         let outcome: Outcome = locked { apply(call, kind: kind, ampMove: &ampMove) }
         // CRITICAL: never hold the lock while calling FakeAmp or the onAction hook (both may call back in).
-        if ampMove { moveAmp() }
+        if ampMove { followMove() }
         switch outcome {
         case .fault(let code): return fault(code, action: action)
         case .reply(let values):
@@ -224,30 +237,15 @@ public final class FakeRenderer: @unchecked Sendable {
             metadata = arg("CurrentURIMetaData")
             position = 0
             events.append(.renderer, .changed, "uri \(uri)")
-            setState(options.startsOnSetURI ? "PLAYING" : "STOPPED")
-            if options.startsOnSetURI, [.followsAtPlay, .followsAtPlaying].contains(options.volumeMode) { ampMove = true }
+            if options.startsOnSetURI {
+                startPlaying(ampMove: &ampMove)
+            } else {
+                setState("STOPPED")
+            }
             return .reply([])
         case ("AVTransport", "Play"):
             guard hasURI else { return .fault(701) }
-            if options.playingDelay > 0 {
-                setState("TRANSITIONING")
-                playGeneration += 1
-                let generation = playGeneration
-                DispatchQueue.global().asyncAfter(deadline: .now() + options.playingDelay) { [weak self] in
-                    guard let self else { return }
-                    let reached = locked {
-                        guard transport == "TRANSITIONING", playGeneration == generation else { return false }
-                        setState("PLAYING")
-                        return true
-                    }
-                    // CRITICAL: the amp moves after the lock is released (moveAmp calls into FakeAmp).
-                    if reached, options.volumeMode == .followsAtPlaying { moveAmp() }
-                }
-            } else {
-                setState("PLAYING")
-                if options.volumeMode == .followsAtPlaying { ampMove = true }
-            }
-            if options.volumeMode == .followsAtPlay { ampMove = true }
+            startPlaying(ampMove: &ampMove)
             return .reply([])
         case ("AVTransport", "Pause"):
             guard transport == "PLAYING" else { return .fault(701) }
@@ -289,6 +287,31 @@ public final class FakeRenderer: @unchecked Sendable {
             return .reply([("Source", ""), ("Sink", Self.sink)])
         default:
             return .fault(401)
+        }
+    }
+
+    /// The start of playback, from Play or from SetAVTransportURI on a `startsOnSetURI` renderer: PLAYING now, or
+    /// TRANSITIONING then PLAYING after `playingDelay` unless a later Play, a Stop or `stop()` intervened (generation
+    /// check). `followsAtPlay` moves at the request, `followsAtPlaying` on reaching PLAYING. Called with `lock` held.
+    private func startPlaying(ampMove: inout Bool) {
+        if options.volumeMode == .followsAtPlay { ampMove = true }
+        guard options.playingDelay > 0 else {
+            setState("PLAYING")
+            if options.volumeMode == .followsAtPlaying { ampMove = true }
+            return
+        }
+        setState("TRANSITIONING")
+        playGeneration += 1
+        let generation = playGeneration
+        DispatchQueue.global().asyncAfter(deadline: .now() + options.playingDelay) { [weak self] in
+            guard let self else { return }
+            let reached = locked {
+                guard transport == "TRANSITIONING", playGeneration == generation else { return false }
+                setState("PLAYING")
+                return true
+            }
+            // CRITICAL: the amp moves after the lock is released (moveAmp calls into FakeAmp).
+            if reached, options.volumeMode == .followsAtPlaying { followMove() }
         }
     }
 
