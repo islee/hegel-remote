@@ -6,7 +6,9 @@
 //   an IR blaster or HA webhook could do it through the HTTP action later.
 // Context: actions run in order; an amp action waits for the amp's confirming reply before the next action so
 //   "input, then volume" lands in that order. Pure model plus a runner over the `AmpCommanding` seam.
-// Dependencies: AmpActions, HTTPClient.
+//   The runner owns the write-guard refusal of HTTP actions aimed at the amp's own host (`ampHost`, required with no
+//   default so no caller can skip the decision); callers do not re-check it.
+// Dependencies: AmpActions, HTTPClient (HTTPRequestRefusal, isAddressed).
 import Foundation
 
 public enum ButtonAction: Hashable, Sendable, Codable {
@@ -44,9 +46,21 @@ public enum CustomButtonError: Error, Equatable, Sendable {
 }
 
 public enum CustomButtonRunner {
+    /// The refusal for `button` before anything runs: `.ampHost` when any HTTP action is addressed to `ampHost` (the
+    /// configured amp's host; nil when none is configured), else nil. The one implementation of that rule; `run`
+    /// applies it, and `AmpController.run` asks it before noting the button's volume change to the play guard.
+    public static func refusal(for button: CustomButton, ampHost: String?) -> HTTPRequestRefusal? {
+        guard let ampHost, button.actions.contains(where: { action in
+            if case .http(let spec) = action { return spec.isAddressed(toHost: ampHost) }
+            return false
+        }) else { return nil }
+        return .ampHost
+    }
+
     /// Runs the button's actions in order. `amp` may be nil when no connection exists; an amp action then fails
-    /// and stops the sequence. HTTP actions need no amp.
-    public static func run(_ button: CustomButton, amp: (any AmpCommanding)?, http: any HTTPClient) async throws {
+    /// and stops the sequence. HTTP actions need no amp. Throws `refusal(for:ampHost:)` before running any action.
+    public static func run(_ button: CustomButton, amp: (any AmpCommanding)?, ampHost: String?, http: any HTTPClient) async throws {
+        if let refusal = refusal(for: button, ampHost: ampHost) { throw refusal }
         for action in button.actions {
             switch action {
             case .amp(let ampAction):

@@ -39,7 +39,7 @@ import Testing
             .http(HTTPRequestSpec(method: "POST", url: "\(server.baseURL)/api/webhook/preset", body: "{\"scene\":\"night\"}")),
             .amp(.setVolume(20)),
         ])
-        try await CustomButtonRunner.run(button, amp: client, http: URLSessionHTTPClient(timeout: 3))
+        try await CustomButtonRunner.run(button, amp: client, ampHost: nil, http: URLSessionHTTPClient(timeout: 3))
 
         #expect(amp.snapshot.input == 3 && amp.snapshot.volume == 20)
         // Only the commands, in order; the client's own state queries and keepalive are not the button's doing.
@@ -64,7 +64,7 @@ import Testing
             .amp(.setVolume(5)),
         ])
         await #expect(throws: PlaybackError.httpStatus(404)) {
-            try await CustomButtonRunner.run(button, amp: client, http: URLSessionHTTPClient(timeout: 3))
+            try await CustomButtonRunner.run(button, amp: client, ampHost: nil, http: URLSessionHTTPClient(timeout: 3))
         }
         #expect(amp.snapshot.volume == 33)
     }
@@ -72,7 +72,30 @@ import Testing
     @Test func ampActionWithoutConnectionFails() async throws {
         let button = CustomButton(label: "x", actions: [.amp(.togglePower)])
         await #expect(throws: CustomButtonError.noConnection) {
-            try await CustomButtonRunner.run(button, amp: nil, http: URLSessionHTTPClient())
+            try await CustomButtonRunner.run(button, amp: nil, ampHost: nil, http: URLSessionHTTPClient())
         }
+    }
+
+    @Test func runnerRefusesHTTPToTheAmpHostAndRunsNothing() async throws {
+        let amp = try await FakeAmp.start()
+        defer { amp.stop() }
+        let server = try await FakeHTTPServer.start()
+        defer { server.stop() }
+        let client = AmpClient(host: "127.0.0.1", port: amp.port)
+        try await client.connect()
+        defer { Task { await client.disconnect() } }
+        await client.waitForInitialState()
+
+        let button = CustomButton(label: "x", actions: [
+            .amp(.setVolume(5)),
+            .http(HTTPRequestSpec(method: "POST", url: "\(server.baseURL)/hook")),
+        ])
+        await #expect(throws: HTTPRequestRefusal.ampHost) {
+            try await CustomButtonRunner.run(button, amp: client, ampHost: "127.0.0.1", http: URLSessionHTTPClient(timeout: 3))
+        }
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(server.received.isEmpty)
+        #expect(amp.snapshot.volume == 33)
+        #expect(!amp.receivedPackets.contains("-v.5"))
     }
 }
