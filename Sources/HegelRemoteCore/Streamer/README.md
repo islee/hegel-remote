@@ -1,0 +1,51 @@
+# Streamer (play guard)
+
+## Purpose
+The only code in the apps' logic layer that writes to the amp's UPnP renderer, and the rule that every app-issued
+Play goes through one safety sequence first. A Play on the amp's renderer may set the amp to a stale UPnP volume
+(38 vs 25 observed), so the guard syncs the renderer to the amp's freshly read IP volume before each Play and watches
+the amp afterwards. Everything else in Core and HegelStreamer that touches a renderer is read-only; the reasoning and
+the step list are in `Docs/architecture.md` ("Streamer play guard").
+
+## Design
+- One actor, `PlayGuard` (owned by `AmpController`, one per process), runs push, resume and advance. Starts are
+  serialised. The sequence, in order: refuse before any write (latched, policy, no streamer input); a short IP
+  session of its own; power read (standby: power on, then refuse "press Play again"); baseline volume and mute
+  before the input switch, which opens the watch window; input read and switch; ceiling check; renderer volume set
+  and read back; the URI recorded as own, then loaded; IP re-read; Play; poll until PLAYING; watch a while longer.
+- The permit: `PlayPermit` is a `~Copyable` token with a `fileprivate init` in `PlayGuard.swift`. `RendererTransport`'s
+  `setURI`, `play` and `setVolume` each take one `consuming`, so no other file compiles those writes and a permit
+  cannot be spent twice. The guard mints one per write, just before it.
+- Why one writer: the read senders run `EgressPolicy`, which refuses every write and is never loosened. Writes get a
+  separate sender, `RendererTransport` (its own ephemeral session, no redirects, capped bodies, only the control URL
+  on the description's host and port, envelopes from `SOAP.envelope`, which is `package`), so the static gate can
+  allowlist one path and keep every other app-linked file write-free.
+- `stop` takes an `OwnSession`, made only by `PushLedger`, and checks the renderer still holds that URI: the app
+  stops only a stream it started. `pause` takes no token (pausing any session is allowed).
+- The latch and the ceiling: after a volume or mute excursion in the watch window the guard restores the amp over
+  IP, stops the own stream and sets a persisted latch; streamer playback stays off until the user clears it
+  (`AmpController.clearStreamerPlayLatch`). The ceiling is the highest amp volume at which a start is allowed
+  (`SettingsStore.maxStreamerPlayVolume`, owner default 70). Both live in one JSON value under `streamerGuard`.
+
+## Entry points
+- `AmpController.startStreamerPlay(_:)`: builds the transport from the exact model row and calls
+  `PlayGuard.start(_:target:)`.
+- `PlayGuard.noteAppVolume(_:)`: `AmpController` awaits it before its own IP volume writes, so the guard does not
+  restore the app's own change.
+- `PlayRefusal`: every reason a start was refused or latched, with the user-facing message.
+- `scripts/streamer-gates.sh`: the static gate that allowlists `RendererTransport.swift` and checks the tokens.
+
+## Gotchas
+- Nothing in `App/` calls `startStreamerPlay` yet (`#54` is the precondition for WS6a, the first caller). Until then
+  no app path sends a renderer write; the guard is tested against `FakeRenderer` only.
+- The guard state is read from UserDefaults only when no overriding domain holds the `streamerGuard` key. A launch
+  argument (`-streamerGuard ...`), the registration domain or the global domain makes it read as latched with the
+  ceiling at the model's minimum, so no launch argument can raise the ceiling or clear the latch.
+- `allowStreamerPlay` (experimental play on an unmeasured model) is session-only: never persisted, off at every launch.
+- An unknown model id is `.unmeasured`, never the H590 fallback; policy comes only from an exact model-id row.
+- Siri and Shortcuts intents hold no controller, so a volume change from an intent inside a watch window is read as
+  an excursion: it is restored and latches (the safe direction).
+- A radio station URL is the same for every control point, so another app playing the same station reads as own and
+  a Stop is allowed on it (stated limit in `PushLedger`).
+- Never add a write name or a permit constructor outside these files: `streamer-gates.sh` G-ID rows forbid it, tests
+  included.
