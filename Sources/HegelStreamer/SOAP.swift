@@ -34,7 +34,7 @@ public enum SOAP {
         return s.unicodeScalars.allSatisfy { ("A"..."Z").contains($0) || ("a"..."z").contains($0) || ("0"..."9").contains($0) || $0 == "_" }
     }
 
-    static func envelope(serviceType: String, action: String, arguments: [(String, String)]) throws -> Data {
+    package static func envelope(serviceType: String, action: String, arguments: [(String, String)]) throws -> Data {
         guard isValidServiceType(serviceType) else { throw StreamerError.malformed("service type") }
         guard isValidName(action), arguments.allSatisfy({ isValidName($0.0) }) else { throw StreamerError.malformed("action or argument name") }
         let args = arguments.map { "<\($0.0)>\(escape($0.1))</\($0.0)>" }.joined()

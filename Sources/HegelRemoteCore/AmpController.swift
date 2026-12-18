@@ -9,7 +9,13 @@
 //   on foreground (a suspended socket is not trustworthy); playback polling stops when the app disconnects (iOS
 //   background) and resumes on reconnect, and the last playback state is dropped with it. The amp broadcasts every change, so state shown here
 //   follows the front panel and other apps too.
-// Dependencies: HegelProtocol, HegelClient, HegelStreamer (StreamerError and EgressRefusal text), SettingsStore, AmpActions, Playback, CustomButton.
+//   Owns the streamer play guard and its ledger (one per process: only the app constructs a controller). Every IP volume
+//   write made here (`setVolume`, a volume `AmpAction`, a custom button) first awaits `PlayGuard.noteAppVolume`, so a
+//   guard window does not restore the user's own change (C5). App Intents use their own session and hold no controller:
+//   a Siri or Shortcuts volume change inside a window is not noted and trips restore, stop and latch (the safe
+//   direction). `allowStreamerPlay` is session-only by design: never persisted, off at every launch (C6).
+// Dependencies: HegelProtocol, HegelClient, HegelStreamer (StreamerError and EgressRefusal text), SettingsStore, AmpActions,
+//   Playback, CustomButton, Streamer (PlayGuard, PushLedger, RendererTransport).
 import Foundation
 import HegelClient
 import HegelProtocol
@@ -42,6 +48,11 @@ public final class AmpController {
     public var lastError: String?
 
     public let settings: SettingsStore
+    /// Experimental: lets the play guard run on a model whose streamer volume behaviour is `.unmeasured`. Memory only.
+    public var allowStreamerPlay = false
+    let playGuard: PlayGuard
+    let ledger: PushLedger
+    private var rendererTransport: RendererTransport?
     private let http: any HTTPClient
     private let makeClient: @Sendable (AmpAddress) -> AmpClient
 
@@ -54,10 +65,17 @@ public final class AmpController {
     public var playbackPollInterval: Duration = .seconds(5)
 
     public init(settings: SettingsStore, http: any HTTPClient = URLSessionHTTPClient(),
-                makeClient: @escaping @Sendable (AmpAddress) -> AmpClient = { AmpClient(host: $0.host, port: $0.port) }) {
+                makeClient: @escaping @Sendable (AmpAddress) -> AmpClient = { AmpClient(host: $0.host, port: $0.port) },
+                playTiming: PlayTiming = .standard) {
         self.settings = settings
         self.http = http
         self.makeClient = makeClient
+        ledger = PushLedger(lastOwnURI: settings.lastOwnStreamURI) { uri in
+            await MainActor.run { settings.lastOwnStreamURI = uri }
+        }
+        playGuard = PlayGuard(ledger: ledger, timing: playTiming) { reason in
+            await MainActor.run { settings.streamerPlayLatch = reason }
+        }
     }
 
     // MARK: Derived state for views
@@ -176,9 +194,28 @@ public final class AmpController {
     /// Fire-and-forget for UI buttons: errors surface in `lastError`.
     public func perform(_ action: AmpAction) {
         guard let client else { lastError = "Not connected."; return }
+        let note = Self.volumeNote(for: [action], current: amp.volume)
+        let playGuard = self.playGuard
         Task { [weak self] in
+            if let note { await playGuard.noteAppVolume(note) }
             do { _ = try await AmpActionRunner.perform(action, on: client) } catch { self?.report(error) }
         }
+    }
+
+    /// The highest volume `actions` will set, run in order from `current` (`-v.u` is one step); nil when none raises it.
+    static func volumeNote(for actions: [AmpAction], current: Int?) -> Int? {
+        var level = current
+        var highest: Int?
+        for action in actions {
+            switch action {
+            case .setVolume(let v): level = v
+            case .volumeUp: level = level.map { $0 + 1 }
+            case .volumeDown: level = level.map { $0 - 1 }
+            default: continue
+            }
+            if let level { highest = max(highest ?? level, level) }
+        }
+        return highest
     }
 
     public func togglePower() { perform(.togglePower) }
@@ -217,6 +254,7 @@ public final class AmpController {
                 sent = target
                 settleDeadline = nil
                 guard let client else { break }
+                await playGuard.noteAppVolume(target)
                 do { try await client.setVolume(target) } catch { report(error); break }
                 continue
             }
@@ -285,9 +323,42 @@ public final class AmpController {
         }
         let client = self.client
         let http = self.http
+        let ampActions = button.actions.compactMap { action -> AmpAction? in
+            if case .amp(let a) = action { return a }
+            return nil
+        }
+        let note = Self.volumeNote(for: ampActions, current: amp.volume)
+        let playGuard = self.playGuard
         Task { [weak self] in
+            if let note { await playGuard.noteAppVolume(note) }
             do { try await CustomButtonRunner.run(button, amp: client, http: http) } catch { self?.report(error) }
         }
+    }
+
+    // MARK: Streamer play guard
+
+    /// Runs one app-issued Play on the amp's own streamer through the guard (push, resume or advance). The renderer and
+    /// its input come from the exact model row only; there is no other path to a renderer write.
+    func startStreamerPlay(_ request: PlayRequest) async -> PlayOutcome {
+        let policy = settings.streamerPlayPolicy(allowUnmeasured: allowStreamerPlay)
+        guard let address = settings.ampAddress,
+              let streamer = ModelCapabilities.exactMatch(address.modelID)?.streamer,
+              case .ampStreamer(let description, _) = streamer.target(ampHost: address.host),
+              let url = URL(string: description) else { return .refused(.noStreamer) }
+        let transport: RendererTransport
+        if let cached = rendererTransport, cached.descriptionURL == url {
+            transport = cached
+        } else {
+            transport = RendererTransport(descriptionURL: url, http: http)
+            rendererTransport = transport
+        }
+        return await playGuard.start(request, target: PlayTarget(transport: transport, amp: address, policy: policy))
+    }
+
+    /// Clears the persisted latch and the guard's in-process one.
+    public func clearStreamerPlayLatch() async {
+        settings.streamerPlayLatch = nil
+        await playGuard.clearLatch()
     }
 
     private func report(_ error: Error) {
