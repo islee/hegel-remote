@@ -53,7 +53,7 @@ struct SettingsView: View {
                     NavigationLink("Inputs") { InputsEditor() }
                     NavigationLink("Custom buttons") { CustomButtonsEditor() }
                 } footer: {
-                    Text("Inputs: rename, enable/disable, and map a playback target (Plexamp\(PlaybackTarget.Kind.availableHere.contains(.macMediaKeys) ? ", Mac media keys" : "")) for the Prev / Play / Next row. Custom buttons: a label plus an ordered list of amp commands and HTTP requests.")
+                    Text("Inputs: rename, enable/disable, and map a playback target (Plexamp\(PlaybackTarget.Kind.availableHere.contains(.macMediaKeys) ? ", Mac media keys" : ""), Amp streamer) for the Prev / Play / Next row or a read-only now-playing card. Custom buttons: a label plus an ordered list of amp commands and HTTP requests.")
                 }
                 skinsSection
                 Section("About") {
