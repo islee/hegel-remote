@@ -16,6 +16,7 @@ bash scripts/verify.sh                        # the full check before a merge: w
 swift test                                   # all package tests (HegelKit + HegelRemoteCore), swift-testing
 swift test --filter WheelDetentTests         # one suite or test (regex over names)
 swift run fakeamp                            # H590 emulator on 127.0.0.1:50001 for running the apps
+swift run fakeamp --media-server           # + a DLNA media server on 127.0.0.1:32469 (FakeMediaServer, synthetic tree)
 swift run fakeamp --renderer                 # + a UPnP renderer on 127.0.0.1:38400 (FakeRenderer; /info on the same port)
 swift run hegelctl --host <ip> --no-keepalive status   # a read-only check against a real amp (TCP 50001)
 swift run hegelctl upnp status --host <ip>   # a second read-only check: the renderer's UPnP and AirPlay state (HTTP GET and read-only SOAP)

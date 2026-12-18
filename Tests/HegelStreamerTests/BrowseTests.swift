@@ -204,4 +204,46 @@ import Testing
         _ = try await reader.browseChildren(of: "c-music")
         #expect(await http.requests.filter { $0.httpMethod == "GET" }.count == 1)
     }
+
+    @Test func nextStartRule() {
+        func page(returned: Int, total: Int) -> BrowseResult {
+            BrowseResult(objects: [], numberReturned: returned, totalMatches: total, updateID: nil)
+        }
+        #expect(page(returned: 100, total: 250).nextStart(after: 0) == 100)
+        #expect(page(returned: 100, total: 250).nextStart(after: 100) == 200)
+        #expect(page(returned: 50, total: 250).nextStart(after: 200) == nil)
+        #expect(page(returned: 0, total: 250).nextStart(after: 0) == nil)
+        #expect(page(returned: 3, total: 3).nextStart(after: 0) == nil)
+        #expect(page(returned: 40, total: 250).nextStart(after: 0) == 40)
+    }
+
+    @Test func numberReturnedMustMatchParsedObjects() async throws {
+        let twoItems = "&lt;DIDL-Lite&gt;&lt;item id=\"a\" parentID=\"0\"&gt;&lt;dc:title&gt;A&lt;/dc:title&gt;&lt;/item&gt;"
+            + "&lt;item id=\"b\" parentID=\"0\"&gt;&lt;dc:title&gt;B&lt;/dc:title&gt;&lt;/item&gt;&lt;/DIDL-Lite&gt;"
+        let mismatch = Self.response("<Result>\(twoItems)</Result><NumberReturned>3</NumberReturned><TotalMatches>3</TotalMatches>")
+        await #expect(throws: StreamerError.malformed("NumberReturned")) { try await Self.reader(Self.stub(mismatch)).browseChildren(of: "0") }
+        let notXML = Self.response("<Result>not xml</Result><NumberReturned>3</NumberReturned><TotalMatches>3</TotalMatches>")
+        await #expect(throws: StreamerError.malformed("NumberReturned")) { try await Self.reader(Self.stub(notXML)).browseChildren(of: "0") }
+    }
+
+    @Test func mediaServerDescriptionAccepted() async throws {
+        let http = Self.stub()
+        let description = try await Self.reader(http).mediaServerDescription()
+        #expect(description.friendlyName == "Test Media Server")
+        let requests = await http.requests
+        #expect(requests.count == 1 && requests[0].httpMethod == "GET")
+    }
+
+    @Test func mediaServerDescriptionRejectsRenderer() async throws {
+        let http = Self.stub(description: Self.description(deviceType: "urn:schemas-upnp-org:device:MediaRenderer:1"))
+        await #expect(throws: StreamerError.wrongDeviceType("urn:schemas-upnp-org:device:MediaRenderer:1")) {
+            try await Self.reader(http).mediaServerDescription()
+        }
+        #expect(await http.requests.allSatisfy { $0.httpMethod == "GET" })
+    }
+
+    @Test func mediaServerDescriptionNeedsContentDirectory() async throws {
+        let http = Self.stub(description: Self.description(contentDirectory: false))
+        await #expect(throws: StreamerError.missingService("ContentDirectory")) { try await Self.reader(http).mediaServerDescription() }
+    }
 }

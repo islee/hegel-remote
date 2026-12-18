@@ -73,8 +73,14 @@ public enum FormatLine {
     ]
     static let lossless: Set<String> = ["FLAC", "WAV", "PCM"]
 
+    public static func isLossless(_ res: DIDLResource) -> Bool { lossless.contains(codec(res.mime)) }
+
+    private static func codec(_ mime: String) -> String {
+        codecs[mime] ?? mime.split(separator: "/").last.map { $0.uppercased() } ?? "?"
+    }
+
     public static func make(_ res: DIDLResource) -> String {
-        let codec = codecs[res.mime] ?? res.mime.split(separator: "/").last.map { $0.uppercased() } ?? "?"
+        let codec = codec(res.mime)
         var parts = [codec]
         if lossless.contains(codec) {
             let sample = [res.bitsPerSample.map { "\($0)-bit" }, res.sampleFrequency.map { "\(kHz($0)) kHz" }]

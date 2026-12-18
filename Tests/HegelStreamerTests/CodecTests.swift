@@ -299,3 +299,19 @@ extension Data {
         }
     }
 }
+
+@Suite struct LosslessRuleTests {
+    static func res(_ mime: String) -> DIDLResource {
+        DIDLResource(url: "", protocolInfo: "", mime: mime, durationSeconds: nil, bitrate: nil, sampleFrequency: nil,
+                     bitsPerSample: nil, channels: nil, size: nil)
+    }
+
+    @Test func losslessRule() {
+        for mime in ["audio/flac", "audio/x-flac", "audio/wav", "audio/l16"] {
+            #expect(FormatLine.isLossless(Self.res(mime)), "\(mime)")
+        }
+        for mime in ["audio/mpeg", "audio/mp4", "audio/x-dsf"] {
+            #expect(!FormatLine.isLossless(Self.res(mime)), "\(mime)")
+        }
+    }
+}

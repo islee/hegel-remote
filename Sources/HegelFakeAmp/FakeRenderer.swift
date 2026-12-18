@@ -12,6 +12,7 @@
 // Strict mode: `Options.declaredWrites` non-nil makes the fake a test-side tripwire. It still answers every request as
 //   usual, and `undeclared` collects each received write action (any action but Get* and Browse) outside the set and
 //   each fault 401 it returned, so a test that declared no writes fails on the first write or malformed request.
+//   `FakeMediaServer` reuses the XML reader and templates.
 // Dependencies: Foundation, FakeHTTPListener, EventLog, FakeAmp.
 import Foundation
 
@@ -359,7 +360,7 @@ public final class FakeRenderer: @unchecked Sendable {
 
     // MARK: Templates
 
-    private static func xmlEscape(_ s: String) -> String {
+    static func xmlEscape(_ s: String) -> String {
         var out = ""
         for c in s {
             switch c {
@@ -374,11 +375,11 @@ public final class FakeRenderer: @unchecked Sendable {
         return out
     }
 
-    private static let responseTemplate = "<?xml version=\"1.0\" encoding=\"utf-8\"?>"
+    static let responseTemplate = "<?xml version=\"1.0\" encoding=\"utf-8\"?>"
         + "<s:Envelope xmlns:s=\"http://schemas.xmlsoap.org/soap/envelope/\" s:encodingStyle=\"http://schemas.xmlsoap.org/soap/encoding/\">"
         + "<s:Body><u:{ACTION}Response xmlns:u=\"{SERVICE}\">{ARGS}</u:{ACTION}Response></s:Body></s:Envelope>"
 
-    private static let faultTemplate = "<?xml version=\"1.0\" encoding=\"utf-8\"?>"
+    static let faultTemplate = "<?xml version=\"1.0\" encoding=\"utf-8\"?>"
         + "<s:Envelope xmlns:s=\"http://schemas.xmlsoap.org/soap/envelope/\" s:encodingStyle=\"http://schemas.xmlsoap.org/soap/encoding/\">"
         + "<s:Body><s:Fault><faultcode>s:Client</faultcode><faultstring>UPnPError</faultstring><detail>"
         + "<UPnPError xmlns=\"urn:schemas-upnp-org:control-1-0\"><errorCode>{CODE}</errorCode>"
@@ -406,7 +407,7 @@ public final class FakeRenderer: @unchecked Sendable {
 }
 
 /// The children of the action element, in order, by local name; nil when the body has no such element or is not XML.
-private final class ArgumentReader: NSObject, XMLParserDelegate {
+final class ArgumentReader: NSObject, XMLParserDelegate {
     private let action: String
     private var depth = 0
     private var actionDepth: Int?
