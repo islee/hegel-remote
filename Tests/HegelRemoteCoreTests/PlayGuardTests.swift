@@ -551,9 +551,12 @@ import Testing
             #expect(await rig.start() == .refused(.ampStarting))
             #expect(rig.writes.isEmpty)
             #expect(rig.ampSets == ["-p.1"])
-            let received = rig.events.entries.filter { $0.source == .amp && $0.kind == .received }.map(\.text)
-            let on = try #require(received.firstIndex(of: "-p.1"))
-            #expect(received.dropFirst(on + 1).contains("-p.?"), "power read back")
+            let readBack = await eventually {
+                let received = rig.events.entries.filter { $0.source == .amp && $0.kind == .received }.map(\.text)
+                guard let on = received.firstIndex(of: "-p.1") else { return false }
+                return received.dropFirst(on + 1).contains("-p.?")
+            }
+            #expect(readBack, "power read back")
             #expect(rig.amp.snapshot.power)
             #expect(rig.settings.streamerPlayLatch == nil)
         }
@@ -695,8 +698,8 @@ import Testing
         var probe = saved
         probe["streamerGuard"] = Data(#"{"maxPlayVolume":100}"#.utf8)
         defaults.setVolatileDomain(probe, forName: UserDefaults.argumentDomain)
+        defer { defaults.setVolatileDomain(saved, forName: UserDefaults.argumentDomain) }
         let relaunched = SettingsStore(defaults: defaults)
-        defaults.setVolatileDomain(saved, forName: UserDefaults.argumentDomain)
         #expect(relaunched.streamerPlayLatch != nil)
         #expect(relaunched.maxStreamerPlayVolume <= 60)
     }
