@@ -7,6 +7,8 @@
 // Network.framework, so they are Apple-only and are declared only when the manifest is evaluated on a non-Linux host.
 // HegelStreamer (UPnP/DIDL/AirPlay read-only renderer client) is Foundation-only and Linux-intended; it is declared in
 // the Apple-only block until a Linux build of it passes, then it moves to the unconditional block.
+// hegelctl is built with `packageAccess: false`: it cannot call a `package` symbol (the UPnP
+// write composer is `package` from WS4).
 // HegelRemoteCore is the apps' logic layer (Apple-only: Observation, Network via HegelClient). The SwiftUI apps live
 // outside this package (App/, project.yml) and depend on its products.
 import PackageDescription
@@ -34,7 +36,7 @@ products += [
 targets += [
     .target(name: "HegelClient", dependencies: ["HegelProtocol"]),
     .target(name: "HegelDiscovery", dependencies: ["HegelProtocol", "HegelClient"]),
-    .executableTarget(name: "hegelctl", dependencies: ["HegelProtocol", "HegelClient", "HegelDiscovery", "HegelStreamer"]),
+    .executableTarget(name: "hegelctl", dependencies: ["HegelProtocol", "HegelClient", "HegelDiscovery", "HegelStreamer"], packageAccess: false),
     .target(name: "HegelFakeAmp"),
     .executableTarget(name: "fakeamp", dependencies: ["HegelFakeAmp"]),
     .testTarget(name: "HegelClientTests", dependencies: ["HegelProtocol", "HegelClient", "HegelFakeAmp"]),
