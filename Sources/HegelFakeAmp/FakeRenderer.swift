@@ -22,7 +22,8 @@ public final class FakeRenderer: @unchecked Sendable {
         public var initialVolume = 20
         public var startsOnSetURI = false
         public var playingDelay: TimeInterval = 0
-        /// How long after its trigger a follow mode moves the amp (0: at once, before the triggering reply).
+        /// How long after its trigger a follow mode moves the amp (0: at once on the trigger; for a request trigger,
+        /// before its reply).
         public var moveLag: TimeInterval = 0
         public var clearsURIAtEnd = false
         public var trackDuration: TimeInterval = 180
@@ -144,7 +145,8 @@ public final class FakeRenderer: @unchecked Sendable {
     }
 
     /// A follow mode's move: now, or `moveLag` later. A lagged move is dropped only by `stop()`; a renderer Stop does
-    /// not cancel it (the adversarial reading of an unmeasured module). Callers do not hold `lock`.
+    /// not cancel it (the adversarial reading of an unmeasured module); a move already past its check when `stop()`
+    /// lands still happens. Callers do not hold `lock`.
     private func followMove() {
         guard options.moveLag > 0 else { return moveAmp() }
         DispatchQueue.global().asyncAfter(deadline: .now() + options.moveLag) { [weak self] in

@@ -235,9 +235,9 @@ import Testing
         try await rig.setVolume(40)
         try await rig.setURI()
         _ = try await rig.play()
-        try await Task.sleep(for: .milliseconds(500))
-        _ = try await rig.play()
         try await Task.sleep(for: .milliseconds(1000))
+        _ = try await rig.play()
+        try await Task.sleep(for: .milliseconds(1500))
         #expect(rig.amp.snapshot.volume == 33)
         #expect(await eventually(.seconds(3)) { rig.amp.snapshot.volume == 40 })
         try await Task.sleep(for: .milliseconds(300))
@@ -296,6 +296,20 @@ import Testing
         rig.renderer.stop()
         try await Task.sleep(for: .milliseconds(1500))
         #expect(rig.amp.snapshot.volume == 33)
+    }
+
+    @Test func moveLagStartsOnSetURIFollowsAtPlayMovesTwiceAfterStop() async throws {
+        let rig = try await makeRig { $0.volumeMode = .followsAtPlay; $0.startsOnSetURI = true; $0.moveLag = 1 }
+        defer { rig.stop() }
+        try await rig.setVolume(40)
+        try await rig.setURI()
+        _ = try await rig.play()
+        _ = try await rig.post("AVTransport", "Stop", [("InstanceID", "0")])
+        #expect(count(rig.events, .amp, .changed, prefix: "streamer") == 0)
+        #expect(await eventually(.seconds(3)) { count(rig.events, .amp, .changed, prefix: "streamer") == 2 })
+        let stopReply = try #require(rig.events.index(.renderer, .sent, "StopResponse"))
+        let firstMove = try #require(rig.events.index(.amp, .changed, prefix: "streamer"))
+        #expect(stopReply < firstMove)
     }
 
     @Test func moveLagOnInputSelect() async throws {
