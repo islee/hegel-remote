@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# streamer-gates.sh: static gates for the UPnP streamer code (G-RO: the read-only target and the CLI send no write).
+# streamer-gates.sh: static gates for the UPnP streamer code (G-RO: the read-only target and the CLI send no write
+#   and, from WS3b, Core and the apps (which now read the renderer)).
 #
 # Purpose: HegelStreamer is linked by hegelctl, which is run against the real amplifier; nothing in either may be able to
 #   send a UPnP write. The type-level guarantee is the closed internal `ReadAction` enum; this script checks it and
@@ -56,3 +57,11 @@ expect_match 'perform( in Sources/HegelStreamer (control for the CLI pattern)' -
 expect_no_match 'hegelctl composes SOAP or HTTP itself' -rnE --include='*.swift' 'SOAP\.|\.perform\(|URLSession|URLRequest' Sources/hegelctl
 
 echo "streamer-gates: G-RO ok ($n read actions)"
+
+# --- G-RO, app side (WS3b): the logic layer and the apps send no UPnP write -----------------------------------
+for d in Sources/HegelRemoteCore Sources/HegelRemoteCore/Playback App App/Views; do need_swift_dir "$d"; done
+expect_match 'write name in Sources/HegelFakeAmp (control for the app-side denylist)' -rnE --include='*.swift' "$WRITES" Sources/HegelFakeAmp
+expect_no_match 'write action name in HegelRemoteCore or App' -rnE --include='*.swift' "$WRITES" Sources/HegelRemoteCore App
+expect_match 'SOAPACTION in Sources/HegelStreamer (control for the SOAP pattern)' -rniE --include='*.swift' 'soapaction' Sources/HegelStreamer
+expect_no_match 'HegelRemoteCore or App composes SOAP itself' -rniE --include='*.swift' 'SOAP\.|SOAPClient|soapaction' Sources/HegelRemoteCore App
+echo "streamer-gates: G-RO app side ok (HegelRemoteCore, App)"

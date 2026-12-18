@@ -4,8 +4,8 @@
 //   and chooses each one's playback (automatic, none or a target). `InputCatalog` merges the three into what
 //   views and intents show.
 // Context: pure functions over value types so they are trivially testable. An input with no stored setting is
-//   enabled, carries its default name and the automatic choice; `.automatic` resolves to no target until a model
-//   declares a default.
+//   enabled, carries its default name and the automatic choice; `.automatic` resolves in `AmpController` (it needs the
+//   amp's host) through the model's `StreamerSpec`, so `InputItem.playbackTarget` is the explicit target only.
 // Storage contract: the choice is stored under `playback`. Builds before the playback choice decode the key
 //   `playbackTarget` and empty the whole input list on a target they cannot read, so `playbackTarget` is still
 //   written, only for `PlaybackTarget.Kind.legacyStorable`: these are the kinds builds before the playback choice
@@ -126,15 +126,27 @@ public struct PlaybackChoiceForm: Hashable, Sendable {
     public var tag: String
     public var host: String
     public var port: String
+    /// Amp streamer fields; "" for every other choice.
+    public var descriptionURL: String
+    public var airPlayInfoURL: String
 
     public init(_ choice: PlaybackChoice) {
         let defaultPort = String(PlexampDriver.defaultPort)
+        (descriptionURL, airPlayInfoURL) = ("", "")
         switch choice {
         case .automatic: (tag, host, port) = (Self.automaticTag, "", defaultPort)
         case .noTarget: (tag, host, port) = (Self.noTargetTag, "", defaultPort)
         case .target(.plexamp(let h, let p)): (tag, host, port) = (PlaybackTarget.Kind.plexamp.rawValue, h, String(p))
         case .target(.macMediaKeys): (tag, host, port) = (PlaybackTarget.Kind.macMediaKeys.rawValue, "", defaultPort)
+        case .target(.ampStreamer(let d, let i)):
+            (tag, host, port) = (PlaybackTarget.Kind.ampStreamer.rawValue, "", defaultPort)
+            (descriptionURL, airPlayInfoURL) = (d, i ?? "")
         }
+    }
+
+    private static func isHTTPURL(_ s: String) -> Bool {
+        guard let url = URL(string: s) else { return false }
+        return url.scheme == "http" && url.host != nil
     }
 
     /// A Plexamp form with no host is `.noTarget`, as it was before the choice existed.
@@ -147,6 +159,11 @@ public struct PlaybackChoiceForm: Hashable, Sendable {
             guard !h.isEmpty else { return .noTarget }
             return .target(.plexamp(host: h, port: Int(port) ?? PlexampDriver.defaultPort))
         case PlaybackTarget.Kind.macMediaKeys.rawValue: return .target(.macMediaKeys)
+        case PlaybackTarget.Kind.ampStreamer.rawValue:
+            let d = descriptionURL.trimmingCharacters(in: .whitespaces)
+            guard Self.isHTTPURL(d) else { return .noTarget }
+            let i = airPlayInfoURL.trimmingCharacters(in: .whitespaces)
+            return .target(.ampStreamer(descriptionURL: d, airPlayInfoURL: Self.isHTTPURL(i) ? i : nil))
         default: return .automatic
         }
     }
@@ -160,7 +177,8 @@ public struct InputItem: Hashable, Sendable, Identifiable {
     public var isEnabled: Bool
     /// The stored choice.
     public var playback: PlaybackChoice
-    /// Resolved: what drives the playback row.
+    /// The explicit target only; `.automatic` is nil here, because it needs the amp's host:
+    /// `AmpController.playbackTarget` is the resolved one.
     public var playbackTarget: PlaybackTarget?
 
     public var id: Int { number }
