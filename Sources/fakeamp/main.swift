@@ -39,7 +39,7 @@ while let arg = args.popFirst() {
     case "--starts-on-set-uri":
         startsOnSetURI = true
     case "-h", "--help":
-        print("usage: fakeamp [--port <n>] [--advertise] [--renderer [port]] [--volume-mode <inert|followsAtPlay|followsAtSet|followsAtInputSelect>] [--starts-on-set-uri]")
+        print("usage: fakeamp [--port <n>] [--advertise] [--renderer [port]] [--volume-mode <\(FakeRenderer.VolumeMode.allCases.map(\.rawValue).joined(separator: "|"))>] [--starts-on-set-uri]")
         exit(0)
     default:
         fail("unknown argument \(arg)")

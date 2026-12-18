@@ -89,28 +89,28 @@ public final class FakeAmp: @unchecked Sendable {
     public func frontPanel(volume: Int) {
         queue.sync {
             snap.volume = volume
-            announce("frontPanel", "-v.\(volume)")
+            frontPanelChange("-v.\(volume)")
         }
     }
 
     public func frontPanel(input: Int) {
         queue.sync {
             snap.input = input
-            announce("frontPanel", "-i.\(input)")
+            frontPanelChange("-i.\(input)")
         }
     }
 
     public func frontPanel(power: Bool) {
         queue.sync {
             snap.power = power
-            announce("frontPanel", "-p.\(power ? 1 : 0)")
+            frontPanelChange("-p.\(power ? 1 : 0)")
         }
     }
 
     public func frontPanel(mute: Bool) {
         queue.sync {
             snap.mute = mute
-            announce("frontPanel", "-m.\(mute ? 1 : 0)")
+            frontPanelChange("-m.\(mute ? 1 : 0)")
         }
     }
 
@@ -122,7 +122,8 @@ public final class FakeAmp: @unchecked Sendable {
         }
     }
 
-    /// Observes every packet the amp processed successfully, on a serial queue other than the amp's own.
+    /// Observes every packet the amp processed successfully and every front-panel change (as its packet line, e.g.
+    /// `-i.12`), on a serial queue other than the amp's own. A streamer volume move is not observed.
     public func setPacketObserver(_ observer: (@Sendable (String) -> Void)?) {
         queue.sync { packetObserver = observer }
     }
@@ -182,6 +183,16 @@ public final class FakeAmp: @unchecked Sendable {
         clients[id] = entry
         if !broadcastOut.isEmpty { broadcast(broadcastOut) }
         if !errorOut.isEmpty { conn.send(content: Data(errorOut.utf8), completion: .idempotent) }
+    }
+
+    /// A front-panel change: announced like any change, then passed to the packet observer, as a received packet is;
+    /// callers hold `queue`.
+    private func frontPanelChange(_ line: String) {
+        announce("frontPanel", line)
+        if let observer = packetObserver {
+            // CRITICAL: observers run on callbacks, never on queue: an observer that calls back into FakeAmp would deadlock.
+            callbacks.async { observer(line) }
+        }
     }
 
     /// Logs a change and its broadcast line, then broadcasts; callers hold `queue`.
