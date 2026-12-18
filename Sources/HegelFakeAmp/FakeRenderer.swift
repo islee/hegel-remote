@@ -9,6 +9,9 @@
 //   independent codecs. `/info` is served on this renderer's own port, never 7000 (on a Mac, 7000 is the Mac's own
 //   AirPlay receiver). Control paths are deliberately not `/AVTransport...`. State sits under `lock`; the lock is never
 //   held across a call into FakeAmp or the `onAction` hook.
+// Strict mode: `Options.declaredWrites` non-nil makes the fake a test-side tripwire. It still answers every request as
+//   usual, and `undeclared` collects each received write action (any action but Get* and Browse) outside the set and
+//   each fault 401 it returned, so a test that declared no writes fails on the first write or malformed request.
 // Dependencies: Foundation, FakeHTTPListener, EventLog, FakeAmp.
 import Foundation
 
@@ -30,6 +33,8 @@ public final class FakeRenderer: @unchecked Sendable {
         public var failing: Set<String> = []
         public var airPlayFlags = 0x4
         public var realtimeClock = false
+        /// nil: not strict. A set: strict, and `undeclared` records every write action outside it and every fault 401.
+        public var declaredWrites: Set<String>? = nil
         public init() {}
     }
 
@@ -58,6 +63,7 @@ public final class FakeRenderer: @unchecked Sendable {
     private var clock: Task<Void, Never>?
     private var playGeneration = 0
     private var stopped = false
+    private var undeclaredLog: [String] = []
 
     private init(amp: FakeAmp?, events: EventLog, options: Options) {
         self.amp = amp
@@ -102,6 +108,10 @@ public final class FakeRenderer: @unchecked Sendable {
     public var upnpVolume: Int { locked { volume } }
     public var currentURI: String { locked { uri } }
     public var positionSeconds: Double { locked { position } }
+
+    /// Strict mode only (`Options.declaredWrites`): "<action>" for each undeclared write received, "fault 401 <action>"
+    /// for each fault 401 returned, in arrival order. Always empty when not strict.
+    public var undeclared: [String] { locked { undeclaredLog } }
 
     public func setAirPlayFlags(_ value: Int) { locked { flags = value } }
 
@@ -193,6 +203,7 @@ public final class FakeRenderer: @unchecked Sendable {
         }
         let action = parts[1]
         events.append(.renderer, .received, ([action] + arguments.map { "\($0.name)=\($0.value)" }).joined(separator: " "))
+        recordIfUndeclaredWrite(action)
         let call = Request(action: action, arguments: arguments)
         let onAction = locked { hook }
         onAction?(call)
@@ -213,7 +224,14 @@ public final class FakeRenderer: @unchecked Sendable {
         }
     }
 
+    private func recordIfUndeclaredWrite(_ action: String) {
+        guard let declared = options.declaredWrites, !action.hasPrefix("Get"), action != "Browse",
+              !declared.contains(action) else { return }
+        locked { undeclaredLog.append(action) }
+    }
+
     private func fault(_ code: Int, action: String) -> FakeHTTPListener.Response {
+        if options.declaredWrites != nil, code == 401 { locked { undeclaredLog.append("fault 401 \(action)") } }
         events.append(.renderer, .sent, "\(action) fault \(code)")
         let description = [401: "Invalid Action", 402: "Invalid Args", 501: "Action Failed", 701: "Transition not available"][code] ?? "Error"
         let xml = Self.faultTemplate.replacingOccurrences(of: "{CODE}", with: String(code))

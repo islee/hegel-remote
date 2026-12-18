@@ -63,9 +63,10 @@ import Testing
         }
     }
 
-    func makeRig(_ configure: (inout FakeRenderer.Options) -> Void = { _ in }) async throws -> Rig {
+    func makeRig(declaredWrites: Set<String>? = nil, _ configure: (inout FakeRenderer.Options) -> Void = { _ in }) async throws -> Rig {
         let amp = try await FakeAmp.start()
         var options = FakeRenderer.Options()
+        options.declaredWrites = declaredWrites
         configure(&options)
         let renderer = try await FakeRenderer.start(amp: amp, options: options)
         return Rig(amp: amp, renderer: renderer, reader: RendererReader(descriptionURL: renderer.descriptionURL))
@@ -640,6 +641,45 @@ import Testing
             .data(from: URL(string: "http://127.0.0.1:\(rig.renderer.port)/nope")!)
         #expect((response as? HTTPURLResponse)?.statusCode == 404)
         #expect(rig.events.index(.renderer, .sent, "http 404 GET /nope") != nil)
+    }
+
+    @Test func strictRecordsUndeclaredWrite() async throws {
+        let rig = try await makeRig(declaredWrites: [])
+        defer { rig.stop() }
+        try await rig.setURI()
+        let (status, _) = try await rig.play()
+        #expect(status == 200)
+        #expect(rig.renderer.undeclared == ["SetAVTransportURI", "Play"])
+        #expect(rig.renderer.transportState == "PLAYING")
+    }
+
+    @Test func strictIgnoresDeclaredWriteAndReads() async throws {
+        let rig = try await makeRig(declaredWrites: ["SetAVTransportURI", "Play"])
+        defer { rig.stop() }
+        try await rig.setURI()
+        _ = try await rig.play()
+        _ = try await rig.reader.transportInfo()
+        _ = try await rig.reader.volume()
+        #expect(rig.renderer.undeclared.isEmpty)
+    }
+
+    @Test func strictRecordsFault401() async throws {
+        let rig = try await makeRig(declaredWrites: ["Frobnicate"])
+        defer { rig.stop() }
+        let (status, _) = try await rig.post("AVTransport", "Frobnicate", [("InstanceID", "0")])
+        #expect(status == 500)
+        let (mismatch, _) = try await rig.raw("AVTransport", soapAction: "\"x#Play\"", body: "<nope/>")
+        #expect(mismatch == 500)
+        #expect(rig.renderer.undeclared == ["fault 401 Frobnicate", "fault 401 Play"])
+    }
+
+    @Test func nonStrictRecordsNothing() async throws {
+        let rig = try await makeRig()
+        defer { rig.stop() }
+        try await rig.setURI()
+        _ = try await rig.play()
+        _ = try await rig.post("AVTransport", "Frobnicate", [("InstanceID", "0")])
+        #expect(rig.renderer.undeclared.isEmpty)
     }
 }
 
