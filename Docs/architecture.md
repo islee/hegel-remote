@@ -56,7 +56,9 @@ script uses); collections as JSON. Holds: `AmpAddress` (host, port, model id, na
 pairing (`lightSkinID`, `darkSkinID`), `iconChoice`, `iconFollowsModel`, `volumeControlOverride`,
 `[InputSetting]`, `[CustomButton]`, `[Skin]` user skins, the Plex client id, and the streamer play guard's state
 (`maxStreamerPlayVolume`, default 70; `streamerPlayLatch`; `lastOwnStreamURI`) as one JSON value, so no launch
-argument can raise the ceiling or clear the latch (an unreadable value reads as latched). The experimental
+argument can raise the ceiling or clear the latch: the value is ignored when a launch argument (or the registration
+or global domain) holds the key, and that case or an unreadable value reads as latched with the ceiling at the model's
+minimum. The experimental
 `allowStreamerPlay` switch is not stored: it lives in `AmpController` memory and is off at every launch.
 
 ### Appearance, skin pairing, icon choice
@@ -155,7 +157,9 @@ A Play on the amp's own renderer may set the amp to a stale UPnP volume (38 vs 2
 During the window any `-v` above the accepted value (downward moves and `noteAppVolume` raise or lower it) or an
 unmute is an excursion: restored over IP at once (once in the window), the own stream stopped (a foreign stream the
 app resumed is paused), the latch persisted. A refusal after step 7 stops the own stream, and after every own stop
-the window stays open `postStopWatch` with one more restore allowed, never a loop. `AmpController` awaits
+the window stays open `postStopWatch` with one more restore allowed, never a loop. Every exit after the window
+opens goes through that same end (restores settled, own stream stopped, latch), and a start runs in a task of its own,
+so a caller cancelled mid-sequence cannot cut the Stop, a restore or the latch. `AmpController` awaits
 `noteAppVolume` before each of its own IP volume writes (setter, volume actions, custom buttons); App Intents hold no
 controller, so a Siri volume change inside a window is restored and latches (the safe direction).
 

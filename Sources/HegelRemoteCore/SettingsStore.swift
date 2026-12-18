@@ -6,8 +6,10 @@
 //   process. Scalars are stored under plain keys so launch arguments (`-lightSkinID silver`) override them, which
 //   the screenshot script relies on; collections are JSON blobs.
 //   Input settings decode per element, so one unreadable entry costs that entry, not the list.
-//   The streamer play guard's state (volume ceiling, latch, last own stream) is one JSON blob, so no launch argument
-//   can raise the ceiling or clear the latch; an unreadable blob reads as latched. The experimental streamer Play
+//   The streamer play guard's state (volume ceiling, latch, last own stream) is one JSON blob read only when no
+//   overriding domain (launch arguments, registration, global) holds its key: there, and for an unreadable blob, it
+//   reads as latched with the ceiling at the model's minimum, so no launch argument can raise the ceiling or clear
+//   the latch. The experimental streamer Play
 //   switch is deliberately not persisted (it lives in `AmpController` memory, off at every launch).
 // Dependencies: Foundation, HegelProtocol, the Core model types.
 import Foundation
@@ -234,14 +236,16 @@ public final class SettingsStore {
         return migrated
     }
 
-    /// Absent: the defaults. Present but unreadable (corrupt, or a launch argument of another type): latched, so a bad
-    /// value can only switch streamer playback off, never on.
+    /// Absent: the defaults. Present but unreadable, or present in a domain that overrides the app's own (a launch
+    /// argument, the registration domain, the global domain): latched with the ceiling at the model's minimum, so a bad
+    /// or injected value can only switch streamer playback off, never raise the ceiling or clear the latch.
     private static func loadStreamerGuard(from defaults: UserDefaults) -> StreamerGuardSettings {
+        let unreadable = StreamerGuardSettings(maxPlayVolume: 0, latch: .settingsUnreadable)
+        let overriding = [UserDefaults.argumentDomain, UserDefaults.registrationDomain].map { defaults.volatileDomain(forName: $0) }
+            + [defaults.persistentDomain(forName: UserDefaults.globalDomain) ?? [:]]
+        guard !overriding.contains(where: { $0[Key.streamerGuard] != nil }) else { return unreadable }
         guard defaults.object(forKey: Key.streamerGuard) != nil else { return StreamerGuardSettings() }
-        guard let stored = load(StreamerGuardSettings.self, key: Key.streamerGuard, from: defaults) else {
-            return StreamerGuardSettings(latch: .settingsUnreadable)
-        }
-        return stored
+        return load(StreamerGuardSettings.self, key: Key.streamerGuard, from: defaults) ?? unreadable
     }
 
     private struct LossyElement<T: Decodable>: Decodable {
@@ -256,8 +260,23 @@ public final class SettingsStore {
 }
 
 /// The play guard's persisted state, stored as one JSON value (see `SettingsStore.Key.streamerGuard`).
+/// A missing field takes its default, so a field added later does not make every stored value unreadable (latched);
+/// a present field that does not decode (an unknown latch reason, a wrong type) still fails the whole value.
 struct StreamerGuardSettings: Codable, Equatable, Sendable {
     var maxPlayVolume = 70
     var latch: PlayRefusal?
     var lastOwnStreamURI: String?
+
+    init(maxPlayVolume: Int = 70, latch: PlayRefusal? = nil, lastOwnStreamURI: String? = nil) {
+        self.maxPlayVolume = maxPlayVolume
+        self.latch = latch
+        self.lastOwnStreamURI = lastOwnStreamURI
+    }
+
+    init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        maxPlayVolume = try c.decodeIfPresent(Int.self, forKey: .maxPlayVolume) ?? 70
+        latch = try c.decodeIfPresent(PlayRefusal.self, forKey: .latch)
+        lastOwnStreamURI = try c.decodeIfPresent(String.self, forKey: .lastOwnStreamURI)
+    }
 }

@@ -593,7 +593,7 @@ import Testing
             let lateMoves = e.dropFirst(stopAt).filter { $0.source == .amp && $0.kind == .changed && $0.text == "streamer -v.20" }
             let moves = e.filter { $0.source == .amp && $0.kind == .changed && $0.text == "streamer -v.20" }
             #expect(moves.count == 2, "premise: two lagged moves")
-            #expect(lateMoves.count <= 1, "the second move lands during or after Stop")
+            #expect(lateMoves.count == 1, "the second move lands after Stop")
             #expect(rig.ampSets == ["-v.15", "-v.15"], "one restore in the window, one after the stop")
             #expect(rig.amp.snapshot.volume == 15)
             #expect(rig.settings.streamerPlayLatch == .volumeUp)
@@ -630,6 +630,125 @@ import Testing
             #expect(rig.amp.snapshot.volume == 15)
             #expect(rig.settings.streamerPlayLatch == .volumeUp)
         }
+    }
+
+    // MARK: Review round 2
+
+    @Test func r2ResumeJumpDuringMediaInfoLatches() async throws {
+        try await withRig { rig in
+            rig.prepare(volume: 15)
+            rig.renderer.setOnAction { [amp = rig.amp] call in
+                if call.action == "GetMediaInfo" {
+                    amp.frontPanel(volume: 21)
+                    Thread.sleep(forTimeInterval: 0.2)
+                }
+            }
+            #expect(await rig.start(.resume) == .latched(.volumeUp))
+            #expect(rig.writes.isEmpty)
+            #expect(rig.ampSets == ["-v.15"])
+            #expect(rig.amp.snapshot.volume == 15)
+            #expect(SettingsStore(defaults: rig.defaults).streamerPlayLatch == .volumeUp)
+        }
+    }
+
+    @Test func r2AboveCeilingAfterTheSwitchIsRefusedWithoutWrites() async throws {
+        try await withRig { rig in
+            rig.prepare(volume: 65, input: 3)
+            rig.amp.setPacketObserver { [amp = rig.amp, playGuard = rig.playGuard] packet in
+                guard packet == "-i.12" else { return }
+                Task {
+                    await playGuard.noteAppVolume(75)
+                    amp.frontPanel(volume: 75)
+                }
+            }
+            #expect(await rig.start() == .refused(.aboveCeiling))
+            #expect(rig.writes.isEmpty)
+            #expect(rig.ampSets == ["-i.12"])
+            #expect(rig.amp.snapshot.volume == 75)
+            #expect(rig.settings.streamerPlayLatch == nil)
+        }
+    }
+
+    @Test func r2CallerCancelledAfterPlayStillStopsOwn() async throws {
+        let timing = PlayTiming(freshRead: .seconds(1), playingCap: .seconds(2), postPlayingWatch: .seconds(1),
+                                postStopWatch: .milliseconds(300), pollInterval: .milliseconds(50))
+        try await withRig(declaredWrites: Self.pushWrites.union(["Stop"]), timing: timing, { o in o.playingDelay = 0.3 }) { rig in
+            rig.prepare(volume: 15)
+            let run = Task { await rig.start() }
+            #expect(await eventually { rig.writes.contains(Self.play) })
+            run.cancel()
+            try await Task.sleep(for: .milliseconds(100))
+            rig.amp.frontPanel(volume: 22)
+            #expect(await run.value == .latched(.volumeUp))
+            #expect(rig.writes.contains(Self.stop))
+            #expect(rig.renderer.transportState == "STOPPED")
+            #expect(rig.amp.snapshot.volume == 15)
+        }
+    }
+
+    @Test func r2LaunchArgumentBlobCannotRaiseTheCeilingOrClearTheLatch() {
+        let defaults = makeDefaults()
+        let stored = SettingsStore(defaults: defaults)
+        stored.maxStreamerPlayVolume = 60
+        stored.streamerPlayLatch = .volumeUp
+        let saved = defaults.volatileDomain(forName: UserDefaults.argumentDomain)
+        var probe = saved
+        probe["streamerGuard"] = Data(#"{"maxPlayVolume":100}"#.utf8)
+        defaults.setVolatileDomain(probe, forName: UserDefaults.argumentDomain)
+        let relaunched = SettingsStore(defaults: defaults)
+        defaults.setVolatileDomain(saved, forName: UserDefaults.argumentDomain)
+        #expect(relaunched.streamerPlayLatch != nil)
+        #expect(relaunched.maxStreamerPlayVolume <= 60)
+    }
+
+    @Test func r2ForeignURIAfterOwnIsNeverStopped() async throws {
+        let timing = PlayTiming(freshRead: .seconds(1), playingCap: .seconds(2), postPlayingWatch: .seconds(1),
+                                postStopWatch: .milliseconds(300), pollInterval: .milliseconds(50))
+        try await withRig(declaredWrites: Self.pushWrites, timing: timing, { o in o.playingDelay = 0.5 }) { rig in
+            rig.prepare(volume: 15)
+            let run = Task { await rig.start() }
+            #expect(await eventually { rig.writes.contains(Self.play) })
+            try await rig.foreignPost("AVTransport", "SetAVTransportURI",
+                                      [("InstanceID", "0"), ("CurrentURI", Self.foreign), ("CurrentURIMetaData", "")])
+            rig.amp.frontPanel(volume: 21)
+            #expect(await run.value == .latched(.volumeUp))
+            #expect(!rig.writes.contains(Self.stop))
+            #expect(rig.renderer.currentURI == Self.foreign)
+            #expect(rig.amp.snapshot.volume == 15)
+        }
+    }
+
+    @Test func r2DownwardMoveAtInputSelectIsSyncedFromTheReread() async throws {
+        try await withRig(declaredWrites: Self.pushWrites, { o in
+            o.volumeMode = .followsAtInputSelect
+            o.initialVolume = 10
+        }) { rig in
+            rig.prepare(volume: 15, input: 3)
+            #expect(await rig.start() == .played)
+            #expect(rig.writes == [Self.sv(10), Self.setURI(), Self.play])
+            #expect(rig.amp.snapshot.volume == 10)
+        }
+    }
+
+    @Test func r2GuardSettingsWithMissingFieldsTakeDefaults() {
+        let defaults = makeDefaults()
+        defaults.set(Data(#"{"lastOwnStreamURI":"http://127.0.0.1:9/x.flac"}"#.utf8), forKey: "streamerGuard")
+        let settings = SettingsStore(defaults: defaults)
+        #expect(settings.streamerPlayLatch == nil)
+        #expect(settings.maxStreamerPlayVolume == 70)
+        #expect(settings.lastOwnStreamURI == "http://127.0.0.1:9/x.flac")
+    }
+
+    @Test func r2UnreadableBlobLatchesAtTheModelMinimum() {
+        let defaults = makeDefaults()
+        defaults.set("NO", forKey: "streamerGuard")
+        let settings = SettingsStore(defaults: defaults)
+        #expect(settings.streamerPlayLatch == .settingsUnreadable)
+        #expect(settings.maxStreamerPlayVolume == settings.capabilities.volumeRange.lowerBound)
+    }
+
+    @Test func r2WriteActionsAreExactlyTheFivePlanned() {
+        #expect(WriteAction.allCases.map(\.rawValue) == ["SetAVTransportURI", "Play", "Pause", "Stop", "SetVolume"])
     }
 
     // MARK: Settings and ledger

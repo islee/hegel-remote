@@ -36,7 +36,8 @@ plus Siri / Shortcuts. Built around the H590.
 - Siri / Shortcuts via App Intents: "Turn off the amp in hegel-remote", "Mute the amp in hegel-remote", "Switch
   the amp to Pontus in hegel-remote", set volume, volume up/down. They work with the app closed. A Siri or Shortcuts
   volume change while the app is starting the amp's streamer is not known to the guard: it is put back, the stream
-  stops and streamer playback switches off until re-enabled (the safe direction).
+  stops and streamer playback switches off until re-enabled (the safe direction). The same happens for an in-app
+  unmute, or an in-app volume change while the amp's volume is not yet known, inside that window.
 - Mac: a window plus a menu bar extra showing the volume with a popover remote.
 
 ### Icons

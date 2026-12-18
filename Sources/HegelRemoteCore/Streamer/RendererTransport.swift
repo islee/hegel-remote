@@ -19,7 +19,7 @@ import Foundation
 import HegelStreamer
 
 /// The closed set of renderer writes; each knows its service.
-enum WriteAction: String, Sendable {
+enum WriteAction: String, Sendable, CaseIterable {
     case setAVTransportURI = "SetAVTransportURI"
     case play = "Play"
     case pause = "Pause"

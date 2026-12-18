@@ -16,7 +16,8 @@
 //   Play; poll the transport until PLAYING or `playingCap`; watch `postPlayingWatch` more. Every refusal or latch after
 //   the URI is loaded stops the own stream (C3), and after every own stop the window stays open `postStopWatch`, where
 //   one more restore is allowed (case 24): at most one restore in the window and one after the stop, never a loop.
-//   Downward moves are accepted (F7). `noteAppVolume` (awaited by `AmpController` before its own IP volume writes, C5)
+//   Every exit after the window opens goes through `finish` (restores settled, own stream stopped, latch), and the
+//   sequence runs in a task the caller's cancellation cannot reach. Downward moves are accepted (F7). `noteAppVolume` (awaited by `AmpController` before its own IP volume writes, C5)
 //   raises what the current window accepts; a note outside a window is dropped. Starts are serialised by an in-flight
 //   gate held until the post-stop watch ends (F14): actor methods alone interleave at every await. Notes do not queue.
 //   The window watches every IP event in stream order; a fresh read is a reply received after its own query was sent.
@@ -164,9 +165,17 @@ actor PlayGuard {
     /// Forgets the in-process latch (the persisted one is the caller's to clear).
     func clearLatch() { latchedHere = false }
 
+    /// Runs one start to its end even when the caller's task is cancelled: once the gate is taken, the sequence runs
+    /// in a task of its own, so a cancelled caller can neither cut a Stop, a restore or the latch short nor make the
+    /// sleeping loops spin.
     func start(_ request: PlayRequest, target: PlayTarget) async -> PlayOutcome {
         await acquire()
         defer { release() }
+        // CRITICAL: an unstructured task does not inherit the caller's cancellation (C3: own stream stopped regardless).
+        return await Task { await self.startUncancelled(request, target: target) }.value
+    }
+
+    private func startUncancelled(_ request: PlayRequest, target: PlayTarget) async -> PlayOutcome {
         let policy = target.policy
         if policy.latched || latchedHere { return .refused(.latched) }
         if policy.behaviour == .unsafe { return .refused(.unsafe) }
@@ -214,7 +223,7 @@ actor PlayGuard {
             let muted = try await exchange(.mute(.query), client) { if case .mute(let m) = $0 { m } else { nil } }.value
             await open(Window(accepted: baseline.value, muted: muted), after: baseline.index, client: client)
             var v = baseline.value
-            guard v <= ceiling else { return .refused(.aboveCeiling) }
+            guard v <= ceiling else { throw Abort(reason: .aboveCeiling) }
             let current = try await exchange(.input(.query), client) { if case .input(let n) = $0 { n } else { nil } }.value
             if current != input {
                 _ = try await exchange(.input(.set(input)), client) { if case .input(let n) = $0, n == input { n } else { nil } }
@@ -222,12 +231,12 @@ actor PlayGuard {
                 v = try await readVolume(client).value
                 _ = try await exchange(.mute(.query), client) { if case .mute(let m) = $0 { m } else { nil } }
                 try checkpoint()
-                guard v <= ceiling else { return .refused(.aboveCeiling) }
+                guard v <= ceiling else { throw Abort(reason: .aboveCeiling) }
             }
             if case .resume = request {
                 let uri = try await transport.reader.mediaInfo().currentURI
                 await ledger.observe(currentURI: uri)
-                guard uri != nil else { return .refused(.nothingToResume) }
+                guard uri != nil else { throw Abort(reason: .nothingToResume) }
                 own = await ledger.ownSession(for: uri)
             }
             try await sync(v, transport, client)
@@ -236,6 +245,7 @@ actor PlayGuard {
                 let permit = mint()
                 await ledger.record(uri, permit: permit)
                 own = await ledger.ownSession(for: uri)
+                try checkpoint()
                 try await transport.setURI(uri, metadata: metadata, permit: permit)
                 try checkpoint()
             case .resume:
@@ -263,6 +273,8 @@ actor PlayGuard {
             try checkpoint()
             guard playing else { throw Abort(reason: .neverPlaying) }
             try await watch(timing.postPlayingWatch)
+            await settleRestores()
+            try checkpoint()
             return .played
         } catch let abort as Abort {
             return await finish(abort.reason, own: own, played: played, transport: transport, client: client)
@@ -273,6 +285,7 @@ actor PlayGuard {
 
     /// Renderer volume to `volume`, then read back; a different read-back refuses.
     private func sync(_ volume: Int, _ transport: RendererTransport, _ client: AmpClient) async throws {
+        try checkpoint()
         try await transport.setVolume(volume, permit: mint())
         try checkpoint()
         guard try await transport.reader.volume() == volume else { throw Abort(reason: .syncFailed) }
@@ -295,7 +308,10 @@ actor PlayGuard {
             try? await transport.pause()
         }
         await settleRestores()
-        if let excursion = window?.excursion {
+        let seen = window?.excursion
+        // CRITICAL: close the window before the next suspension, so no restore can start that the pump's cancel would cut.
+        window = nil
+        if let excursion = seen {
             latchedHere = true
             await persistLatch(excursion)
             return .latched(excursion)
@@ -326,21 +342,26 @@ actor PlayGuard {
             if window.excursion == nil { window.excursion = .volumeUp }
             guard window.volumeRestores > 0 else { return }
             window.volumeRestores -= 1
-            restoresInFlight += 1
-            // CRITICAL: `finish` waits for restoresInFlight to drain before the IP session can close under this write.
-            try? await client.setVolume(window.accepted)
-            restoresInFlight -= 1
+            let back = window.accepted
+            await restore { try await client.setVolume(back) }
         case .mute(let m):
             guard window.mutedAtStart, !m else { return }
             if window.excursion == nil { window.excursion = .unmuted }
             guard window.muteRestores > 0 else { return }
             window.muteRestores -= 1
-            restoresInFlight += 1
-            try? await client.setMute(true)
-            restoresInFlight -= 1
+            await restore { try await client.setMute(true) }
         default:
             break
         }
+    }
+
+    /// Sends one restore write in a task of its own, so cancelling the event pump (end of a start) or the caller
+    /// cannot cut it while `AmpClient` paces it; `settleRestores` waits for it before the IP session closes.
+    private func restore(_ write: @escaping @Sendable () async throws -> Void) async {
+        restoresInFlight += 1
+        // CRITICAL: unstructured, so the pump's cancellation never reaches the paced write.
+        await Task { try? await write() }.value
+        restoresInFlight -= 1
     }
 
     /// Evaluates the last volume and mute seen again, so a move that arrived while the restore budget was spent (just
