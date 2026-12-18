@@ -55,11 +55,12 @@ public struct StreamerDriver: PlaybackDriver {
         let meta = position.metadata ?? media.metadata
         let uri = position.trackURI ?? media.currentURI
         if phase == .stopped && uri == nil { return nil }
+        let trackDuration = position.durationSeconds.flatMap { $0 > 0 ? $0 : nil }
         return PlaybackState(
             phase: phase, title: meta?.title, artist: meta?.artist, album: meta?.album,
             formatLine: meta?.resources.first.map(FormatLine.make),
             positionSeconds: position.relTimeSeconds,
-            durationSeconds: position.durationSeconds ?? meta?.resources.first?.durationSeconds,
+            durationSeconds: trackDuration ?? meta?.resources.first?.durationSeconds.flatMap { $0 > 0 ? $0 : nil },
             origin: .upnp(owner: .foreign(host: uri.flatMap { URL(string: $0)?.host })), commands: [])
     }
 }

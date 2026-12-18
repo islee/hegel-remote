@@ -26,7 +26,7 @@ struct PlaybackRow: View {
                         Text(verbatim: subtitle).font(.system(size: 13)).foregroundStyle(skin.muted).lineLimit(1)
                     }
                     if let detail = card.detail {
-                        Text(verbatim: detail).font(.system(size: 12).monospacedDigit()).foregroundStyle(skin.muted)
+                        Text(verbatim: detail).font(.system(size: 12).monospacedDigit()).foregroundStyle(skin.muted).lineLimit(1)
                     }
                     if let chip = card.chip {
                         Text(verbatim: chip)

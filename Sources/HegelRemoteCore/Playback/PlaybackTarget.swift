@@ -110,13 +110,14 @@ public struct PlaybackState: Hashable, Sendable {
     public var positionLine: String? {
         guard let positionSeconds else { return nil }
         let position = Self.clock(positionSeconds)
-        guard let durationSeconds else { return position }
+        guard let durationSeconds, durationSeconds > 0 else { return position }
         return "\(position) / \(Self.clock(durationSeconds))"
     }
 
-    /// "m:ss" under an hour, "h:mm:ss" from an hour; fractions are floored.
+    /// "m:ss" under an hour, "h:mm:ss" from an hour; fractions are floored; a non-finite value reads as 0 and a huge
+    /// one is clamped to 99 hours.
     public static func clock(_ seconds: Double) -> String {
-        let total = Int(max(0, seconds).rounded(.down))
+        let total = seconds.isFinite ? Int(min(max(0, seconds), 99 * 3600).rounded(.down)) : 0
         let (h, m, s) = (total / 3600, total / 60 % 60, total % 60)
         return h > 0 ? String(format: "%d:%02d:%02d", h, m, s) : String(format: "%d:%02d", m, s)
     }
@@ -134,6 +135,23 @@ public struct NowPlayingLines: Hashable, Sendable {
         self.chip = chip
     }
 
+    static let maxFieldLength = 200
+
+    /// Device text made safe to show: newlines become spaces; control characters and the invisible or
+    /// direction-changing code points (U+200B-200F, U+202A-202E, U+2066-2069, U+FEFF) are dropped; capped at
+    /// `maxFieldLength` characters.
+    static func clean(_ text: String) -> String {
+        let spaced = text.unicodeScalars.map { "\n\r\u{2028}\u{2029}".unicodeScalars.contains($0) ? " " : String($0) }.joined()
+        let kept = spaced.unicodeScalars.filter { scalar in
+            guard scalar.properties.generalCategory != .control else { return false }
+            switch scalar.value {
+            case 0x200B...0x200F, 0x202A...0x202E, 0x2066...0x2069, 0xFEFF: return false
+            default: return true
+            }
+        }
+        return String(String.UnicodeScalarView(kept)).trimmingCharacters(in: .whitespaces).prefix(maxFieldLength).description
+    }
+
     /// nil for no state, an idle origin, or a state with nothing to show.
     public init?(_ state: PlaybackState?) {
         guard let state, state.origin != .idle else { return nil }
@@ -143,11 +161,11 @@ public struct NowPlayingLines: Hashable, Sendable {
         }
         func joined(_ parts: [String?]) -> String? {
             let kept = parts.compactMap { $0 }.filter { !$0.isEmpty }
-            return kept.isEmpty ? nil : kept.joined(separator: " · ")
+            return kept.isEmpty ? nil : Self.clean(kept.joined(separator: " · "))
         }
-        let title = state.title.flatMap { $0.isEmpty ? nil : $0 }
-        let subtitle = joined([state.artist, state.album])
-        let detail = joined([state.formatLine, state.positionLine])
+        let title = state.title.map(Self.clean).flatMap { $0.isEmpty ? nil : $0 }
+        let subtitle = joined([state.artist.map(Self.clean), state.album.map(Self.clean)])
+        let detail = joined([state.formatLine.map(Self.clean), state.positionLine])
         guard title != nil || subtitle != nil || detail != nil else { return nil }
         self.init(title: title, subtitle: subtitle, detail: detail, chip: nil)
     }

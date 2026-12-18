@@ -128,4 +128,43 @@ import Testing
         #expect(PlaybackState(phase: .playing, positionSeconds: 42).positionLine == "0:42")
         #expect(PlaybackState(phase: .playing, durationSeconds: 180).positionLine == nil)
     }
+
+    @Test func clockSurvivesNonFiniteAndHugeValues() {
+        #expect(PlaybackState.clock(.infinity) == "0:00")
+        #expect(PlaybackState.clock(.nan) == "0:00")
+        #expect(PlaybackState.clock(-.infinity) == "0:00")
+        #expect(PlaybackState.clock(1e30) == "99:00:00")
+        #expect(PlaybackState(phase: .playing, positionSeconds: 5, durationSeconds: 0).positionLine == "0:05")
+    }
+
+    @Test func zeroTrackDurationFallsBackToTheResourceDuration() async throws {
+        let position = LiveCapture.bGetPositionInfo.replacingOccurrences(of: "<TrackDuration>0:03:38.000", with: "<TrackDuration>0:00:00")
+        func poll(position: String, media: String) async throws -> PlaybackState {
+            let http = CaptureHTTP(description: LiveCapture.bDescription, bodies: [
+                "GetTransportInfo": LiveCapture.bGetTransportInfo, "GetMediaInfo": media, "GetPositionInfo": position,
+            ])
+            let driver = StreamerDriver(descriptionURL: LiveCapture.descriptionURL, airPlayInfoURL: nil, http: http)
+            return try #require(try await driver.poll())
+        }
+        let withRes = try await poll(position: position, media: LiveCapture.bGetMediaInfo)
+        #expect(withRes.durationSeconds == 218)
+        #expect(NowPlayingLines(withRes)?.detail?.hasSuffix("0:34 / 3:38") == true)
+        let noRes = "duration=&quot;0:03:38.000&quot; "
+        let bare = try await poll(position: position.replacingOccurrences(of: noRes, with: ""),
+                                  media: LiveCapture.bGetMediaInfo.replacingOccurrences(of: noRes, with: ""))
+        #expect(bare.durationSeconds == nil)
+        #expect(NowPlayingLines(bare)?.detail?.hasSuffix("/ 0:00") == false)
+        #expect(NowPlayingLines(bare)?.detail?.hasSuffix("0:34") == true)
+    }
+
+    @Test func deviceTextIsCleanedAndCapped() {
+        let state = PlaybackState(phase: .playing, title: "\u{202E}evil\u{200B}\ntitle\u{0007}\u{FEFF}", artist: String(repeating: "a", count: 300),
+                                  album: "Al\r\nbum", origin: .upnp(owner: .foreign(host: nil)))
+        let lines = NowPlayingLines(state)
+        #expect(lines?.title == "evil title")
+        #expect(lines?.subtitle?.count == 200)
+        #expect(NowPlayingLines(PlaybackState(phase: .playing, title: String(repeating: "t", count: 500),
+                                              origin: .upnp(owner: .foreign(host: nil))))?.title?.count == 200)
+        #expect(NowPlayingLines(PlaybackState(phase: .playing, title: "\u{202E}\u{200B}", origin: .upnp(owner: .foreign(host: nil)))) == nil)
+    }
 }

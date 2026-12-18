@@ -5,7 +5,8 @@
 //   a GET of `<amp>:7000/info` (read-only; no TCP 50001). Source: the coordinator's capture directory
 //   (`MANIFEST.txt`, `SHA256SUMS`); `fixtureBytesMatchTheManifest` pins every literal to its hash.
 //   Capture B, 2026-12-18T02:51:12Z, repo e176e9d, renderer state PLAYING, same command; its DIDL is the real
-//   device's, so `captureBFillsTheCard` covers the card on a playing renderer whatever the AirPlay hint says.
+//   device's. B shows the AirPlay hint off (statusFlags 4) during UPnP play, so it does not decide the poll order;
+//   that is guarded by the fake-renderer test `playingWithDIDLFillsTheCardOverTheHint`.
 // Sanitising rules: sanitised: no LAN address, serial, UDN or MAC-like id; library text replaced by placeholders.
 //   The amp's address became 192.0.2.10, uuid and serial zeros, friendlyName H590, `/info` keeps only model,
 //   statusFlags, sourceVersion and name. Namespace URIs are kept as captured.

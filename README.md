@@ -144,7 +144,7 @@ Docs/                             protocol.md, architecture.md, design/canvas (c
   elsewhere is fine.
 - **Mac media keys do nothing**: macOS may require Accessibility access for hegel-remote before posted key events
   reach other apps (System Settings → Privacy & Security → Accessibility).
-- **Plexamp row disabled**: map the input to Plexamp in Settings → Inputs → the input → Playback target.
+- **No Prev / Play / Next buttons**: map the input to Plexamp (or the Mac media keys) in Settings → Inputs → the input → Playback target.
 - **AirPlay hint while nothing plays**: the chip reads a status bit of the amp's AirPlay receiver that is not a
   guarantee (Docs/capabilities.md 3.3).
 - **Siri does not know the phrases**: launch the app once after installing; say the phrase with "in hegel-remote".

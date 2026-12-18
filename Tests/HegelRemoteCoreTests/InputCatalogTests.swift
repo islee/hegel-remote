@@ -156,6 +156,9 @@ private enum OldTarget: Codable, Equatable {
         """#
         let decoded = try JSONDecoder().decode([InputSetting].self, from: Data(json.utf8))
         #expect(decoded.map(\.number) == [12, 5])
+        let bare = #"{"ampStreamer":{"descriptionURL":"http://192.0.2.10:38400/description.xml"}}"#
+        #expect(try JSONDecoder().decode(PlaybackTarget.self, from: Data(bare.utf8))
+            == .ampStreamer(descriptionURL: "http://192.0.2.10:38400/description.xml", airPlayInfoURL: nil))
         #expect(decoded[0].name == "Streamer" && decoded[0].isEnabled == false && decoded[0].playback == .automatic)
         #expect(decoded[1].playback == .automatic)
     }
@@ -220,10 +223,20 @@ private enum OldTarget: Codable, Equatable {
 
     @Test func automaticOmitsInfoOnLoopback() {
         let h590 = ModelCapabilities.capabilities(for: "h590")
-        for host in ["127.0.0.1", "localhost", "::1"] {
-            let shown = host == "::1" ? "[::1]" : host
+        let hosts = ["127.0.0.1", "localhost", "::1", "0.0.0.0", "localhost.", "::ffff:127.0.0.1", "[::ffff:127.0.0.1]",
+                     "0:0:0:0:0:0:0:1", "0000:0000:0000:0000:0000:0000:0000:0001", "::0001", "127.1.2.3"]
+        for host in hosts {
+            let bare = host.trimmingCharacters(in: CharacterSet(charactersIn: "[]"))
+            let shown = bare.contains(":") ? "[\(bare)]" : bare
             #expect(h590.automaticTarget(input: 12, ampHost: host)
                 == .ampStreamer(descriptionURL: "http://\(shown):38400/description.xml", airPlayInfoURL: nil), "\(host)")
+        }
+        for host in ["192.0.2.10", "::ffff:192.0.2.10", "2001:db8::1", "127.evil.example"] {
+            guard case .ampStreamer(_, let info)? = h590.automaticTarget(input: 12, ampHost: host) else {
+                Issue.record("no target for \(host)")
+                continue
+            }
+            #expect(info != nil, "\(host)")
         }
     }
 

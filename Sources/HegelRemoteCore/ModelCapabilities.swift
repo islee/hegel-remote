@@ -47,9 +47,24 @@ extension StreamerSpec {
         return .ampStreamer(descriptionURL: "http://\(host):\(descriptionPort)\(descriptionPath)", airPlayInfoURL: info)
     }
 
+    /// Loopback or the unspecified address, in any spelling: `localhost` (trailing dot too), 127.x, 0.0.0.0, and any
+    /// IPv6 form of ::1, ::, or an IPv4-mapped 127.x or 0.0.0.0. Hosts that do not parse as an address are not loopback.
     static func isLoopback(_ host: String) -> Bool {
-        let h = host.lowercased()
-        return h == "localhost" || h == "::1" || h.hasPrefix("127.")
+        var h = host.lowercased()
+        while h.hasSuffix(".") { h.removeLast() }
+        if let zone = h.firstIndex(of: "%") { h = String(h[..<zone]) }
+        if h == "localhost" { return true }
+        var v4 = in_addr()
+        if inet_pton(AF_INET, h, &v4) == 1 {
+            let first = UInt32(bigEndian: v4.s_addr) >> 24
+            return first == 127 || v4.s_addr == 0
+        }
+        var v6 = in6_addr()
+        guard inet_pton(AF_INET6, h, &v6) == 1 else { return false }
+        let b = withUnsafeBytes(of: &v6) { Array($0) }
+        let zeros = b[0..<10].allSatisfy { $0 == 0 }
+        if zeros && b[10] == 0 && b[11] == 0 { return b[12..<15].allSatisfy { $0 == 0 } && (b[15] == 0 || b[15] == 1) }
+        return zeros && b[10] == 0xff && b[11] == 0xff && (b[12] == 127 || b[12..<16].allSatisfy { $0 == 0 })
     }
 }
 

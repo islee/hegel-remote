@@ -6,8 +6,8 @@
 //   properties; nothing here imports SwiftUI, so the same object can back widgets or a Watch app later.
 // Context: `AmpClient` reconnects by itself with backoff and re-queries state; the controller only maps its
 //   connection events to a `Phase` the UI can show. On iOS the connection is dropped on background and reopened
-//   on foreground (a suspended socket is not trustworthy); playback polling stops with the connection and resumes
-//   when it is ready again. The amp broadcasts every change, so state shown here
+//   on foreground (a suspended socket is not trustworthy); playback polling stops when the app disconnects (iOS
+//   background) and resumes on reconnect, and the last playback state is dropped with it. The amp broadcasts every change, so state shown here
 //   follows the front panel and other apps too.
 // Dependencies: HegelProtocol, HegelClient, HegelStreamer (StreamerError text), SettingsStore, AmpActions, Playback, CustomButton.
 import Foundation
@@ -124,6 +124,7 @@ public final class AmpController {
         volumeFlushTask?.cancel()
         volumeFlushTask = nil
         stopPlaybackPolling()
+        playbackState = nil
         if let c = client { Task { await c.disconnect() } }
         client = nil
         pendingVolume = nil

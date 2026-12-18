@@ -7,7 +7,8 @@ Sources/HegelRemoteCore/   the apps' logic layer, a SwiftPM library, no SwiftUI:
                            InputCatalog, AmpActions, CustomButton, Playback/ (driver protocol + drivers),
                            ModelCapabilities, WheelDetentTracker, ReadoutText, FontRegistry
 Tests/HegelRemoteCoreTests/ its unit tests (`swift test` on macOS; the same files as a non-hosted simulator bundle)
-Sources/, Tests/ (rest)    HegelKit: protocol, client, discovery, hegelctl, FakeAmp + fakeamp (see Sources/README.md)
+Sources/, Tests/ (rest)    HegelKit: protocol, client, discovery, streamer (read-only UPnP/AirPlay), hegelctl, FakeAmp +
+                           fakeamp (see Sources/README.md)
 App/                       SwiftUI apps (iOS 17+, macOS 14+), one source tree, #if os(...) for the platform bits
   Intents/                 App Intents (Siri / Shortcuts) + App Shortcuts phrases, thin over Core
   Views/                   the screens, thin over Core
@@ -106,7 +107,8 @@ feeds the current input, via a per-input `PlaybackTarget` and a driver per kind:
   stopped UPnP item, then idle. UPnP comes first because the bit has been seen set while the transport read
   `NO_MEDIA_PRESENT`, and if it can be set while UPnP plays, hint-first would hide every UPnP card; during AirPlay the
   transport reads `NO_MEDIA_PRESENT`, so UPnP-first loses nothing. It polls every 5 s while the app is connected,
-  stops on iOS background and resumes on reconnect (`.ready` restarts a stopped poll loop).
+  stops when the app disconnects (iOS background) and resumes on reconnect (`.ready` restarts a stopped poll loop); the
+  last state is dropped on disconnect, so no stale card shows.
 - `UnavailablePlaybackDriver`: the "none" case; carries the one-line reason the UI shows.
 
 - The choice is data (`PlaybackChoice`: `.automatic`, `.noTarget`, `.target`). `.automatic` resolves in `AmpController`

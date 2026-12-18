@@ -308,6 +308,7 @@ actor FlakyHTTP: HTTPClient {
         c.connect()
         #expect(await waitUntil { c.playbackState != nil })
         c.appDidEnterBackground()
+        #expect(c.playbackState == nil && c.nowPlaying == nil)
         try await Task.sleep(for: .milliseconds(300))
         let n0 = rigs.count(rig.events, .renderer, .received, prefix: "GetTransportInfo")
         try await Task.sleep(for: .milliseconds(600))
