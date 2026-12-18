@@ -65,7 +65,12 @@ A DLNA media server on the LAN [L 2026-12-17]: Plex Media Server's DLNA server (
   **Only for streams started over UPnP.** During an AirPlay session it reads exactly as idle (`NO_MEDIA_PRESENT`,
   empty URI) [L 2026-12-17].
 - ⚠ UPnP volume is not the amp's volume: 38 over UPnP vs 25 over IP control [L 2026-12-17]; 50 vs 44
-  [L 2026-12-07]. Set volume over IP control only.
+  [L 2026-12-07]. IP control is the only volume control hegel-remote uses. UPnP `SetVolume` is sent in one place
+  only: the play guard's sync before an app-issued `Play` (`Sources/HegelRemoteCore/Streamer/PlayGuard.swift`), which
+  sets the renderer to the amp's freshly read IP volume, reads it back, and watches the amp's IP volume afterwards.
+  Whether `Play` (or `SetVolume`, or selecting input 12) moves the amp to the UPnP volume is unmeasured; the H590's
+  streamer row is `.unmeasured` until the sitting. The app never sends `SetMute`, `Seek`, `Next`, `Previous` or
+  `SetPlayMode`, and `Stop` only on a stream it started.
 - Answers while the amp is in standby [L 2026-11-16]. Starting a stream does not select input 12 or power on by itself
   (send those over IP control first).
 

@@ -21,8 +21,12 @@ plus Siri / Shortcuts. Built around the H590.
   input shows what the amp's streamer plays over UPnP (title, artist, format, position; read-only, no buttons) and an
   "AirPlay in use (hint)" chip.
 - Custom buttons: a label plus an ordered list of actions (amp commands, HTTP requests for e.g. Home Assistant).
-  A button aimed at the amp's own address is refused, and so is a header-less request whose body contains
-  "soapaction" (see `EgressPolicy`).
+  A button aimed at the amp's own address (any port) is refused since WG-0, and so is a header-less request whose
+  body contains "soapaction" (see `EgressPolicy`).
+- Streamer play guard (Core only; no Play button uses it yet): every Play the app sends to the amp's own streamer first
+  syncs the streamer's volume to the amp's, reads both back, and watches the amp for a jump afterwards (restore, stop,
+  latch). Experimental and off at every launch; refused above the streamer volume limit (default 70). See
+  `Docs/architecture.md` "Streamer play guard".
 - Skins are data (Silver, Black, OLED built in; paste your own JSON in Settings). The skin follows the system
   theme: Settings > Appearance is System / Light / Dark, with a **light skin** and a **dark skin** (defaults Silver
   and Black; any skin can go in either slot). A single skin chosen in an older version is used for both.
@@ -30,7 +34,9 @@ plus Siri / Shortcuts. Built around the H590.
   a per-model alternate (H590: a badge with the model name in a dot-matrix font), chosen in Settings > App icon.
   By default the icon follows the amp model (Settings > Model); pick one by hand under App icon to stop that.
 - Siri / Shortcuts via App Intents: "Turn off the amp in hegel-remote", "Mute the amp in hegel-remote", "Switch
-  the amp to Pontus in hegel-remote", set volume, volume up/down. They work with the app closed.
+  the amp to Pontus in hegel-remote", set volume, volume up/down. They work with the app closed. A Siri or Shortcuts
+  volume change while the app is starting the amp's streamer is not known to the guard: it is put back, the stream
+  stops and streamer playback switches off until re-enabled (the safe direction).
 - Mac: a window plus a menu bar extra showing the volume with a popover remote.
 
 ### Icons

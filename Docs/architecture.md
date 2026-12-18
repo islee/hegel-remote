@@ -54,7 +54,10 @@ All persistence, UserDefaults-backed (free-account signing: no App Groups needed
 process). Scalars under plain keys (so `-lightSkinID silver` launch arguments override them, which the screenshot
 script uses); collections as JSON. Holds: `AmpAddress` (host, port, model id, name), `appearance`, the skin
 pairing (`lightSkinID`, `darkSkinID`), `iconChoice`, `iconFollowsModel`, `volumeControlOverride`,
-`[InputSetting]`, `[CustomButton]`, `[Skin]` user skins, the Plex client id.
+`[InputSetting]`, `[CustomButton]`, `[Skin]` user skins, the Plex client id, and the streamer play guard's state
+(`maxStreamerPlayVolume`, default 70; `streamerPlayLatch`; `lastOwnStreamURI`) as one JSON value, so no launch
+argument can raise the ceiling or clear the latch (an unreadable value reads as latched). The experimental
+`allowStreamerPlay` switch is not stored: it lives in `AmpController` memory and is off at every launch.
 
 ### Appearance, skin pairing, icon choice
 (`Appearance.swift`, `IconChoice.swift`, pure Core logic with tests.)
@@ -81,7 +84,7 @@ Per the project rule "one small interface, variations as data":
 | Variation | Data type | Where a new one goes |
 |---|---|---|
 | Amp model | `AmpModel` (HegelKit: names, aliases, inputs) + `ModelCapabilities` (app: controls, volume range, support level, notes, `StreamerSpec`) | one row in each table |
-| Amp streamer | `StreamerSpec` in `ModelCapabilities.all` | one field on the model's row |
+| Amp streamer | `StreamerSpec` in `ModelCapabilities.all` (input, ports, `playVolume: UPnPVolumeBehaviour`) | one field on the model's row; `playVolume` is read only on an exact model-id match |
 | Skin | `Skin` (Codable: colours, readout font, volume control) | a JSON file / pasted JSON; built-ins are the same type |
 | Model icon | `MODELS` in `make_icon.py`, `AppIcons.availableModelIcons`, `ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES` | one entry in each (README "Icons") |
 | Input | `InputSetting` (rename, enable, playback choice: automatic, none or a target) merged by `InputCatalog` | settings UI |
@@ -129,6 +132,42 @@ feeds the current input, via a per-input `PlaybackTarget` and a driver per kind:
   method, a request whose SOAPACTION header is not a read action with a byte-canonical envelope body, and a header-less
   request whose body contains `soapaction` (or that has a body stream).
 
+- Custom buttons whose HTTP action targets the configured amp's host (any port) are refused before any action runs
+  (WG-0): the amp's renderer and its web page share that host. Another name or address for the same device is not
+  detected (owner-accepted residual).
+
+### Streamer play guard (`Sources/HegelRemoteCore/Streamer/`)
+A Play on the amp's own renderer may set the amp to a stale UPnP volume (38 vs 25 observed), so every app-issued Play
+(push, resume, advance) runs one sequence in one actor, `PlayGuard` (owned by `AmpController`, one per process):
+
+1. Refused before any write: latched, model `.unsafe`, model `.unmeasured` without the session switch, or no streamer
+   input. Policy comes only from an exact model-id row (an unknown id is `.unmeasured`, never the H590 fallback).
+2. Its own short IP session (`AmpSession`, never the controller's socket); no reply within `freshRead`: refused.
+3. `-p.?`; in standby: `-p.1`, read back, refused `.ampStarting` (press Play again). `.advance` never powers on or
+   switches input: it is refused unless the amp is on and on the streamer input.
+4. Baseline `-v.?` / `-m.?`, read before the input switch; the watch window opens here.
+5. `-i.?`, `-i.<n>` only when it differs, then read again (a rise is an excursion). Above the user ceiling: refused.
+6. UPnP `SetVolume(v)`, `GetVolume` must equal v.
+7. Push or advance: `PushLedger` records the URI as own, then `SetAVTransportURI`.
+8. IP re-read: lower (knob down) runs 6 once more with the minimum and must then hold, else refused.
+9. `Play`; poll the transport until `PLAYING` or `playingCap`; watch `postPlayingWatch` more.
+
+During the window any `-v` above the accepted value (downward moves and `noteAppVolume` raise or lower it) or an
+unmute is an excursion: restored over IP at once (once in the window), the own stream stopped (a foreign stream the
+app resumed is paused), the latch persisted. A refusal after step 7 stops the own stream, and after every own stop
+the window stays open `postStopWatch` with one more restore allowed, never a loop. `AmpController` awaits
+`noteAppVolume` before each of its own IP volume writes (setter, volume actions, custom buttons); App Intents hold no
+controller, so a Siri volume change inside a window is restored and latches (the safe direction).
+
+The token: `RendererTransport` (its own ephemeral `URLSession`, no redirects, bodies capped; envelopes from
+`SOAP.envelope`, which is `package` so the apps and hegelctl cannot call it) sends only `WriteAction` (SetAVTransportURI,
+Play, Pause, Stop, SetVolume). `setURI`, `play` and `setVolume` take a `consuming PlayPermit`: a `~Copyable` struct
+with a private stored property and a `fileprivate init` in `PlayGuard.swift`, so no other file can make one and one
+permit cannot be spent twice. `stop` takes an `OwnSession` (made only in `PushLedger.swift`) and also checks the
+renderer still holds that URI. The read senders keep refusing every write (`EgressPolicy`); `scripts/streamer-gates.sh`
+G-ID rows allow the session, header and envelope identifiers in `RendererTransport.swift` and forbid constructing or
+extending either token anywhere else, tests included.
+
 `QueueHost` (named, not built): whoever advances an album queue: the app (`LocalQueue`, WS7), later an amp-held
 playlist or an AirPlay output; no protocol until a second host exists.
 
@@ -148,7 +187,8 @@ unavailable the readout uses the system monospaced font.
 ## Testing
 - `swift test`: HegelKit (incl. the `FakeAmp` emulator with the back-to-back-drop quirk) plus
   `HegelRemoteCoreTests`: controller, intent path and custom buttons against `FakeAmp` on loopback
-  (real sockets, real pacing); Plexamp driver and HTTP actions against `FakeHTTPServer`; skins, catalog, wheel
+  (real sockets, real pacing); the play guard against `FakeAmp` + a strict `FakeRenderer` sharing one `EventLog`
+  (`PlayGuardTests`); Plexamp driver and HTTP actions against `FakeHTTPServer`; skins, catalog, wheel
   math, readout and settings are pure. Minimum counts: `scripts/test-floor`, enforced by
   `scripts/verify.sh`.
 - `xcodebuild test -scheme HegelRemoteMac -destination 'platform=macOS'` and
