@@ -1,6 +1,7 @@
-// SettingsView.swift: amplifier, appearance and skins, app icon, inputs, custom buttons, about.
+// SettingsView.swift: amplifier, appearance and skins, app icon, inputs, custom buttons, streamer playback, about.
 //
-// Purpose: every persisted choice in one Form. Sub-editors (inputs, custom buttons) are their own files.
+// Purpose: every persisted choice in one Form, plus the session-only streamer switch (held by `AmpController`,
+//   never stored). Sub-editors (inputs, custom buttons) are their own files.
 // Context: on iOS this is a sheet; on macOS also the Settings scene. On dismiss MainView calls
 //   `controller.settingsDidChange()` so playback targets re-resolve.
 // Dependencies: SwiftUI, AppIntents (App Shortcut parameter refresh), Core.
@@ -15,6 +16,7 @@ struct SettingsView: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.dismiss) private var dismiss
     @State private var showSetup = false
+    @State private var confirmLatchClear = false
     @State private var skinJSON = ""
     @State private var skinImportError: String?
 
@@ -55,6 +57,7 @@ struct SettingsView: View {
                 } footer: {
                     Text("Inputs: rename, enable/disable, and map a playback target (Plexamp\(PlaybackTarget.Kind.availableHere.contains(.macMediaKeys) ? ", Mac media keys" : ""), Amp streamer) for the Prev / Play / Next row or a read-only now-playing card. Custom buttons: a label plus an ordered list of amp commands and HTTP requests.")
                 }
+                streamerSection
                 skinsSection
                 Section("About") {
                     LabeledContent("Readout font", value: FontRegistry.isDotoAvailable ? "Doto (SIL OFL 1.1)" : "System monospaced")
@@ -150,6 +153,46 @@ struct SettingsView: View {
             #else
             Text("iOS confirms each icon change with a system alert. The default icon also follows light, dark and tinted home screens.")
             #endif
+        }
+    }
+
+    @ViewBuilder private var streamerSection: some View {
+        @Bindable var settings = settings
+        @Bindable var controller = controller
+        let mode = settings.streamerPlayMode
+        let editable = settings.streamerPlaySettingsEditable
+        if settings.showsStreamerPlaySettings {
+            Section {
+                if let latch = settings.streamerPlayLatch {
+                    VStack(alignment: .leading) {
+                        Text("Streamer playback is off")
+                        Text(latch.message).font(.footnote).foregroundStyle(.secondary)
+                    }
+                    Button("Re-enable streamer playback…") { confirmLatchClear = true }
+                        .disabled(!editable)
+                        .confirmationDialog("Re-enable streamer playback?", isPresented: $confirmLatchClear,
+                                            titleVisibility: .visible) {
+                            Button("Re-enable") { Task { await controller.clearStreamerPlayLatch() } }
+                            Button("Cancel", role: .cancel) {}
+                        } message: {
+                            Text(latch.message)
+                        }
+                }
+                if mode.showsCeiling {
+                    Stepper(value: $settings.maxStreamerPlayVolume, in: settings.streamerPlayCeilingRange) {
+                        LabeledContent("Streamer volume limit", value: "\(settings.maxStreamerPlayVolume)")
+                    }
+                    .disabled(!editable)
+                }
+                if mode.showsSessionSwitch {
+                    Toggle("Let the app start playback on the amp: this session only (experimental, attended)",
+                           isOn: $controller.allowStreamerPlay)
+                }
+            } header: {
+                Text("Streamer playback")
+            } footer: {
+                Text(settings.streamerPlayLockedReason ?? mode.footer)
+            }
         }
     }
 

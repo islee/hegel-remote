@@ -353,8 +353,10 @@ public final class AmpController {
         return await playGuard.start(request, target: PlayTarget(transport: transport, amp: address, policy: policy))
     }
 
-    /// Clears the persisted latch and the guard's in-process one.
+    /// Clears the persisted latch and the guard's in-process one; refused while an overriding domain holds the guard
+    /// state (`SettingsStore.streamerPlaySettingsEditable`).
     public func clearStreamerPlayLatch() async {
+        guard settings.streamerPlaySettingsEditable else { return }
         settings.streamerPlayLatch = nil
         await playGuard.clearLatch()
     }

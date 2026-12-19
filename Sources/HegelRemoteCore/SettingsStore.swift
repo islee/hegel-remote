@@ -11,7 +11,9 @@
 //   overriding domain (launch arguments, registration, global) holds its key: there, and for an unreadable blob, it
 //   reads as latched with the ceiling at the model's minimum, so no launch argument can raise the ceiling or clear
 //   the latch. The experimental streamer Play
-//   switch is deliberately not persisted (it lives in `AmpController` memory, off at every launch).
+//   switch is deliberately not persisted (it lives in `AmpController` memory, off at every launch). While an
+//   overriding domain holds the guard state, the ceiling edit and the latch clear are refused (see
+//   `streamerPlaySettingsEditable`).
 // Dependencies: Foundation, HegelProtocol, the Core model types.
 import Foundation
 import HegelProtocol
@@ -99,6 +101,8 @@ public final class SettingsStore {
         didSet { store(streamerGuard, key: Key.streamerGuard) }
     }
 
+    private let streamerGuardOverridden: Bool
+
     public init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
         if let host = defaults.string(forKey: Key.ampHost), !host.isEmpty {
@@ -122,6 +126,7 @@ public final class SettingsStore {
         userSkins = Self.load([Skin].self, key: Key.userSkins, from: defaults) ?? []
         mediaServers = Self.load([LossyElement<SavedMediaServer>].self, key: Key.mediaServers, from: defaults)?
             .compactMap(\.value).filter { PlaybackChoiceForm.httpURL($0.descriptionURL) == $0.descriptionURL } ?? []
+        streamerGuardOverridden = Self.streamerGuardIsOverridden(defaults)
         streamerGuard = Self.loadStreamerGuard(from: defaults)
         if let id = defaults.string(forKey: Key.plexClientID) {
             plexClientID = id
@@ -158,7 +163,32 @@ public final class SettingsStore {
     /// volume range.
     public var maxStreamerPlayVolume: Int {
         get { clampToVolumeRange(streamerGuard.maxPlayVolume) }
-        set { streamerGuard.maxPlayVolume = clampToVolumeRange(newValue) }
+        set {
+            guard streamerPlaySettingsEditable else { return }
+            streamerGuard.maxPlayVolume = clampToVolumeRange(newValue)
+        }
+    }
+
+    /// The Stepper's bounds for `maxStreamerPlayVolume`: the model's volume range, the same source as the clamp.
+    public var streamerPlayCeilingRange: ClosedRange<Int> { capabilities.volumeRange }
+
+    /// How Settings presents streamer playback, from the exact model-id row only (C7), as `streamerPlayPolicy`.
+    public var streamerPlayMode: StreamerPlayMode {
+        StreamerPlayMode(ModelCapabilities.exactMatch(ampAddress?.modelID)?.streamer)
+    }
+
+    /// The Settings section shows for a model with a streamer, and whenever a latch is set (even after a model change).
+    public var showsStreamerPlaySettings: Bool { streamerPlayMode != .noStreamer || streamerPlayLatch != nil }
+
+    /// False while an overriding domain holds the guard state: Settings' ceiling edit and latch clear are refused,
+    /// so neither rewrites the real persisted value from the substituted one.
+    public var streamerPlaySettingsEditable: Bool { !streamerGuardOverridden }
+
+    /// The footer shown instead of the mode's while edits are refused; nil when editable.
+    public var streamerPlayLockedReason: String? {
+        streamerGuardOverridden
+            ? "These settings come from a launch argument or a system default for this run, so streamer playback stays off. Relaunch without it to change them."
+            : nil
     }
 
     /// Set by the play guard after a volume excursion; streamer playback stays off until the user clears it.
@@ -182,7 +212,7 @@ public final class SettingsStore {
     }
 
     private func clampToVolumeRange(_ value: Int) -> Int {
-        let range = capabilities.volumeRange
+        let range = streamerPlayCeilingRange
         return min(range.upperBound, max(range.lowerBound, value))
     }
 
@@ -249,11 +279,15 @@ public final class SettingsStore {
     /// or injected value can only switch streamer playback off, never raise the ceiling or clear the latch.
     private static func loadStreamerGuard(from defaults: UserDefaults) -> StreamerGuardSettings {
         let unreadable = StreamerGuardSettings(maxPlayVolume: 0, latch: .settingsUnreadable)
-        let overriding = [UserDefaults.argumentDomain, UserDefaults.registrationDomain].map { defaults.volatileDomain(forName: $0) }
-            + [defaults.persistentDomain(forName: UserDefaults.globalDomain) ?? [:]]
-        guard !overriding.contains(where: { $0[Key.streamerGuard] != nil }) else { return unreadable }
+        guard !streamerGuardIsOverridden(defaults) else { return unreadable }
         guard defaults.object(forKey: Key.streamerGuard) != nil else { return StreamerGuardSettings() }
         return load(StreamerGuardSettings.self, key: Key.streamerGuard, from: defaults) ?? unreadable
+    }
+
+    private static func streamerGuardIsOverridden(_ defaults: UserDefaults) -> Bool {
+        let overriding = [UserDefaults.argumentDomain, UserDefaults.registrationDomain].map { defaults.volatileDomain(forName: $0) }
+            + [defaults.persistentDomain(forName: UserDefaults.globalDomain) ?? [:]]
+        return overriding.contains(where: { $0[Key.streamerGuard] != nil })
     }
 
     private struct LossyElement<T: Decodable>: Decodable {
@@ -286,5 +320,40 @@ struct StreamerGuardSettings: Codable, Equatable, Sendable {
         maxPlayVolume = try c.decodeIfPresent(Int.self, forKey: .maxPlayVolume) ?? 70
         latch = try c.decodeIfPresent(PlayRefusal.self, forKey: .latch)
         lastOwnStreamURI = try c.decodeIfPresent(String.self, forKey: .lastOwnStreamURI)
+    }
+}
+
+/// How Settings presents streamer playback for one model row; derived from `StreamerSpec.playVolume`, the same
+/// value the play guard's precheck reads.
+public enum StreamerPlayMode: Equatable, Sendable {
+    /// No exact row with a streamer: no limit, no switch (a set latch still shows).
+    case noStreamer
+    /// `.unmeasured`: the guard runs only while the session switch is on.
+    case experimental
+    /// `.unsafe`: the guard never plays.
+    case unsafe
+    /// `.inert`, `.followsAtPlay`, `.followsAtSet`: the guard runs without the switch.
+    case measured
+
+    public init(_ streamer: StreamerSpec?) {
+        guard let streamer else { self = .noStreamer; return }
+        switch streamer.playVolume {
+        case .unmeasured: self = .experimental
+        case .unsafe: self = .unsafe
+        case .inert, .followsAtPlay, .followsAtSet: self = .measured
+        }
+    }
+
+    public var showsCeiling: Bool { self == .experimental || self == .measured }
+
+    public var showsSessionSwitch: Bool { self == .experimental }
+
+    public var footer: String {
+        switch self {
+        case .noStreamer: PlayRefusal.noStreamer.message
+        case .experimental: "The app reads the amp's volume before every start on its streamer and refuses above this limit. Playing there is experimental for this model; the switch is off at every launch."
+        case .unsafe: PlayRefusal.unsafe.message
+        case .measured: "The app reads the amp's volume before every start on its streamer and refuses above this limit."
+        }
     }
 }
