@@ -1,4 +1,5 @@
 import Foundation
+import HegelProtocol
 import Testing
 @testable import HegelRemoteCore
 
@@ -50,16 +51,92 @@ func makeDefaults() -> UserDefaults {
     }
 
     @Test func launchArgumentStyleScalarsAreRead() {
-        // Simulates `-skinID oled (the legacy key) -ampHost 127.0.0.1` from the arguments domain by writing plain keys.
+        // Simulates `-skinID oled` (the legacy key) from the arguments domain by writing plain keys.
         let defaults = makeDefaults()
         defaults.set("oled", forKey: "skinID")
-        defaults.set("127.0.0.1", forKey: "ampHost")
         defaults.set("slider", forKey: "volumeControl")
         let s = SettingsStore(defaults: defaults)
         // A legacy dark skin lands in the dark slot.
         s.systemIsDark = true
         #expect(s.skin == .oled && s.volumeControl == .slider)
-        #expect(s.ampAddress == AmpAddress(host: "127.0.0.1"))
+    }
+
+    @Test func ampAddressIsOneStoredValue() throws {
+        let d = makeDefaults()
+        let a = AmpAddress(host: "10.0.0.1", port: 50002, modelID: "h390", modelSource: .userChosen, name: "Desk")
+        let s = SettingsStore(defaults: d)
+        s.ampAddress = a
+        #expect(d.dictionary(forKey: "ampAddress") != nil)
+        for key in ["ampHost", "ampPort", "ampModelID", "ampModelSource", "ampName"] {
+            #expect(d.object(forKey: key) == nil)
+        }
+        #expect(SettingsStore(defaults: d).ampAddress == a)
+        s.forgetAmp()
+        #expect(d.object(forKey: "ampAddress") == nil)
+        #expect(SettingsStore(defaults: d).ampAddress == nil)
+
+        func parsed(_ d: [String: Any]) -> AmpAddress? { AmpAddress(storedDictionary: d) }
+        #expect(parsed(["host": "h", "port": "50001"])?.port == 50001)
+        #expect(parsed(["host": "h", "port": 0]) == nil)
+        #expect(parsed(["host": "h", "port": "x"]) == nil)
+        #expect(parsed(["host": "h", "port": 70000]) == nil)
+        #expect(parsed(["host": "h"])?.port == 50001)
+        #expect(parsed(["host": ""]) == nil)
+        #expect(parsed(["host": "h", "modelSource": "userChosen"])?.modelID == AmpModel.h590.id)
+        #expect(parsed(["host": "h", "modelSource": "userChosen"])?.modelSource == .assumed)
+        #expect(parsed(["host": "h", "modelID": "h390", "modelSource": "bogus"])?.modelSource == .assumed)
+        let launch = try PropertyListSerialization.propertyList(
+            from: Data("{host=127.0.0.1;port=50001;modelID=h590;modelSource=userChosen;}".utf8), format: nil) as? [String: Any]
+        #expect(launch.flatMap(AmpAddress.init(storedDictionary:))
+                == AmpAddress(host: "127.0.0.1", port: 50001, modelID: "h590", modelSource: .userChosen))
+    }
+
+    @Test func legacyKeysMigrateLosslessly() {
+        let d = makeDefaults()
+        d.set("10.0.0.1", forKey: "ampHost")
+        d.set(50002, forKey: "ampPort")
+        d.set("h390", forKey: "ampModelID")
+        d.set("userChosen", forKey: "ampModelSource")
+        d.set("Desk", forKey: "ampName")
+        let expected = AmpAddress(host: "10.0.0.1", port: 50002, modelID: "h390", modelSource: .userChosen, name: "Desk")
+        let s = SettingsStore(defaults: d)
+        #expect(s.ampAddress == expected)
+        #expect(d.dictionary(forKey: "ampAddress") != nil)
+        for key in ["ampHost", "ampPort", "ampModelID", "ampModelSource", "ampName"] {
+            #expect(d.object(forKey: key) == nil)
+        }
+        #expect(SettingsStore(defaults: d).ampAddress == expected)
+        s.forgetAmp()
+        #expect(SettingsStore(defaults: d).ampAddress == nil)
+    }
+
+    @Test func preProvenanceInstallMigratesAsAssumed() {
+        let d = makeDefaults()
+        d.set("10.0.0.1", forKey: "ampHost")
+        d.set(50001, forKey: "ampPort")
+        d.set("h590", forKey: "ampModelID")
+        let s = SettingsStore(defaults: d)
+        #expect(s.ampAddress?.modelSource == .assumed)
+        #expect(s.ampAddress?.modelID == "h590")
+
+        let bogus = makeDefaults()
+        bogus.set("10.0.0.1", forKey: "ampHost")
+        bogus.set("h390", forKey: "ampModelID")
+        bogus.set("bogus", forKey: "ampModelSource")
+        #expect(SettingsStore(defaults: bogus).ampAddress?.modelSource == .assumed)
+
+        let zeroPort = makeDefaults()
+        zeroPort.set("10.0.0.1", forKey: "ampHost")
+        zeroPort.set(0, forKey: "ampPort")
+        #expect(SettingsStore(defaults: zeroPort).ampAddress?.port == 50001)
+
+        let noHost = makeDefaults()
+        noHost.set("", forKey: "ampHost")
+        noHost.set(50002, forKey: "ampPort")
+        #expect(SettingsStore(defaults: noHost).ampAddress == nil)
+        #expect(noHost.object(forKey: "ampHost") == nil)
+        #expect(noHost.object(forKey: "ampPort") == nil)
+        #expect(noHost.object(forKey: "ampAddress") == nil)
     }
 
     @Test func pairingDefaultsAndLaunchArguments() {

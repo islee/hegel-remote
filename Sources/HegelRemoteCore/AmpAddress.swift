@@ -1,6 +1,7 @@
 // AmpAddress.swift: where the remembered amplifier is, and how the user named it.
 //
-// Purpose: the one value the app persists to find the amp again (manual entry or a discovery result).
+// Purpose: the one value the app persists to find the amp again (manual entry or a discovery result), persisted as one
+//   dictionary value (`storedDictionary`), also the form of the development launch argument.
 // Context: `modelID` indexes `AmpModel.all`; the H590 is the default for the controls when the model is unknown,
 //   because it is the only model with a live-verified input table. `modelSource` records whether the id was
 //   detected, chosen or assumed; only the first two may carry a streamer play policy. Pure Foundation.
@@ -48,6 +49,37 @@ public struct AmpAddress: Hashable, Sendable, Codable {
     public mutating func setModel(_ id: String, source: ModelSource) {
         modelID = id
         modelSource = source
+    }
+
+    /// Reads the stored value, or the `-ampAddress` launch argument (an old-style plist dictionary, so every value may be
+    /// a string). Nil for a missing or empty host, or a port that is present but not 1-65535. An absent port is the
+    /// standard one; an absent model id is the H590 and assumed; an absent or unknown source is assumed (#68).
+    public init?(storedDictionary d: [String: Any]) {
+        guard let host = (d["host"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !host.isEmpty else { return nil }
+        let port: Int
+        if let raw = d["port"] {
+            guard let value = (raw as? Int) ?? (raw as? String).flatMap({ Int($0) }), (1...65535).contains(value) else { return nil }
+            port = value
+        } else {
+            port = Int(Self.defaultPort)
+        }
+        self.host = host
+        self.port = UInt16(port)
+        if let id = d["modelID"] as? String, !id.isEmpty {
+            modelID = id
+            modelSource = (d["modelSource"] as? String).flatMap(ModelSource.init(rawValue:)) ?? .assumed
+        } else {
+            modelID = AmpModel.h590.id
+            modelSource = .assumed
+        }
+        name = (d["name"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+    }
+
+    /// The one stored value (`SettingsStore` key `ampAddress`): host, port (`Int(port)`), modelID, modelSource, and name when set.
+    public var storedDictionary: [String: Any] {
+        var d: [String: Any] = ["host": host, "port": Int(port), "modelID": modelID, "modelSource": modelSource.rawValue]
+        if let name { d["name"] = name }
+        return d
     }
 
     public var model: AmpModel { AmpModel.model(id: modelID) ?? .h590 }
