@@ -97,10 +97,11 @@ struct SettingsView: View {
             if let address = settings.ampAddress {
                 LabeledContent("Address", value: address.displayHost)
                 Picker("Model", selection: Binding(
-                    get: { address.modelID },
-                    set: { settings.ampAddress?.modelID = $0 })
+                    get: { settings.chosenModelID },
+                    set: { settings.setModel($0) })
                 ) {
-                    ForEach(ModelCapabilities.all, id: \.modelID) { cap in Text(cap.pickerLabel).tag(cap.modelID) }
+                    Text(SettingsStore.notSureModelLabel).tag(String?.none)
+                    ForEach(ModelCapabilities.all, id: \.modelID) { cap in Text(cap.pickerLabel).tag(Optional(cap.modelID)) }
                 }
                 TextField("Name", text: Binding(
                     get: { address.name ?? "" },
@@ -117,7 +118,7 @@ struct SettingsView: View {
         } header: {
             Text("Amplifier")
         } footer: {
-            Text(settings.capabilities.notes)
+            Text([settings.capabilities.notes, settings.modelSourceNote].compactMap { $0 }.joined(separator: " "))
         }
     }
 

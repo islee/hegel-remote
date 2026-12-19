@@ -88,7 +88,8 @@ import Testing
         let renderer = try await FakeRenderer.start(amp: amp, options: options)
         let defaults = makeDefaults()
         let settings = SettingsStore(defaults: defaults)
-        settings.ampAddress = AmpAddress(host: "127.0.0.1", port: amp.port)
+        settings.ampAddress = AmpAddress(host: "127.0.0.1", port: amp.port, modelID: AmpModel.h590.id,
+                                              modelSource: .userChosen)
         let controller = AmpController(settings: settings, makeClient: AmpControllerTests.makeClient, playTiming: timing)
         let rig = Rig(amp: amp, renderer: renderer, transport: RendererTransport(descriptionURL: renderer.descriptionURL),
                       controller: controller, defaults: defaults)
@@ -532,7 +533,7 @@ import Testing
         #expect(ModelCapabilities.capabilities(for: "h599").modelID == "h590", "the fallback is in effect")
         try await withRig { rig in
             rig.prepare(volume: 15)
-            rig.settings.ampAddress = AmpAddress(host: "127.0.0.1", port: rig.amp.port, modelID: "h599")
+            rig.settings.ampAddress = AmpAddress(host: "127.0.0.1", port: rig.amp.port, modelID: "h599", modelSource: .userChosen)
             #expect(rig.settings.capabilities.streamer != nil)
             let policy = rig.settings.streamerPlayPolicy(allowUnmeasured: true)
             #expect(policy.behaviour == .unmeasured && policy.streamerInput == nil)
@@ -542,6 +543,23 @@ import Testing
             #expect(await rig.controller.startStreamerPlay(.push(uri: Self.own, metadata: "")) == .refused(.noStreamer))
             #expect(rig.writes.isEmpty)
             #expect(rig.amp.receivedPackets.isEmpty)
+        }
+    }
+
+    @Test func case21bAssumedModelGetsNoStreamerPolicy() async throws {
+        try await withRig { rig in
+            rig.prepare(volume: 15)
+            rig.settings.ampAddress = AmpAddress(host: "127.0.0.1", port: rig.amp.port)
+            #expect(rig.settings.capabilities.modelID == "h590")
+            let policy = rig.settings.streamerPlayPolicy(allowUnmeasured: true)
+            #expect(policy.behaviour == .unmeasured && policy.streamerInput == nil)
+            #expect(await rig.start() == .refused(.noStreamer))
+            rig.controller.allowStreamerPlay = true
+            #expect(await rig.controller.startStreamerPlay(.push(uri: Self.own, metadata: "")) == .refused(.modelAssumed))
+            #expect(rig.writes.isEmpty)
+            #expect(rig.amp.receivedPackets.isEmpty)
+            rig.settings.setModel("h590")
+            #expect(rig.settings.streamerPlayPolicy(allowUnmeasured: true).streamerInput == 12)
         }
     }
 
