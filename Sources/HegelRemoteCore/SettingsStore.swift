@@ -265,10 +265,11 @@ public final class SettingsStore {
 
     /// The guard's policy for one start. The behaviour and the streamer input come only from an exact model-id row
     /// of a detected or chosen model (C7): an unknown or assumed id is `.unmeasured` with no streamer input.
+    /// It also carries the renderer model names the guard requires (#67).
     public func streamerPlayPolicy(allowUnmeasured: Bool) -> PlayPolicy {
         let streamer = streamerPolicySpec
         return PlayPolicy(behaviour: streamer?.playVolume ?? .unmeasured, streamerInput: streamer?.input,
-                          ceiling: maxStreamerPlayVolume, allowUnmeasured: allowUnmeasured, latched: streamerPlayLatch != nil)
+                          rendererModelNames: streamer?.rendererModelNames ?? [], ceiling: maxStreamerPlayVolume, allowUnmeasured: allowUnmeasured, latched: streamerPlayLatch != nil)
     }
 
     private func clampToVolumeRange(_ value: Int) -> Int {
@@ -349,6 +350,7 @@ public final class SettingsStore {
     /// `-ampHost` recipe never reaches the stored amp and no id or source pairs with another domain's host; (3) the stored
     /// dictionary, after dropping leftover scalar keys; (4) the legacy scalar keys, migrated as the #51 loader read them
     /// (absent or unknown source: assumed), stored as the dictionary and removed. The flag is true for 1 and 2.
+    /// Not handled (#70 N2): ByHost and managed preference domains are not in `OverridingDomains`, so a value there is unseen.
     private static func loadAmpAddress(from d: UserDefaults, overriding o: OverridingDomains) -> (AmpAddress?, Bool) {
         if let value = o.argument[Key.ampAddress] {
             return ((value as? [String: Any]).flatMap(AmpAddress.init(storedDictionary:)), true)
@@ -359,14 +361,14 @@ public final class SettingsStore {
             return (d.dictionary(forKey: Key.ampAddress).flatMap(AmpAddress.init(storedDictionary:)), false)
         }
         var migrated: AmpAddress?
-        if let host = d.string(forKey: Key.Legacy.host), !host.isEmpty {
+        if let host = d.string(forKey: Key.Legacy.host) {
+            var legacy: [String: Any] = ["host": host]
             let port = d.integer(forKey: Key.Legacy.port)
-            migrated = AmpAddress(
-                host: host,
-                port: (1...65535).contains(port) ? UInt16(port) : AmpAddress.defaultPort,
-                modelID: d.string(forKey: Key.Legacy.modelID) ?? AmpModel.h590.id,
-                modelSource: d.string(forKey: Key.Legacy.modelSource).flatMap(ModelSource.init(rawValue:)) ?? .assumed,
-                name: d.string(forKey: Key.Legacy.name))
+            if (1...65535).contains(port) { legacy["port"] = port }
+            if let id = d.string(forKey: Key.Legacy.modelID) { legacy["modelID"] = id }
+            if let source = d.string(forKey: Key.Legacy.modelSource) { legacy["modelSource"] = source }
+            if let name = d.string(forKey: Key.Legacy.name) { legacy["name"] = name }
+            migrated = AmpAddress(storedDictionary: legacy)
         }
         if let migrated { d.set(migrated.storedDictionary, forKey: Key.ampAddress) }
         Key.Legacy.all.forEach { d.removeObject(forKey: $0) }

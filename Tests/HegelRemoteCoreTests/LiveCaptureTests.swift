@@ -357,6 +357,19 @@ actor CaptureHTTP: HTTPClient {
         #expect(description.services.allSatisfy { $0.controlURL.host == "192.0.2.10" && $0.controlURL.port == 38400 })
     }
 
+    @Test func liveDescriptionsMatchTheH590Row() async throws {
+        let streamer = try #require(ModelCapabilities.exactMatch("h590")?.streamer)
+        let policy = PlayPolicy(behaviour: .unmeasured, streamerInput: streamer.input,
+                                rendererModelNames: streamer.rendererModelNames, ceiling: 70, allowUnmeasured: true, latched: false)
+        for capture in [CaptureHTTP.captureA(), CaptureHTTP.captureB()] {
+            let reader = RendererReader(descriptionURL: LiveCapture.descriptionURL, http: capture)
+            let description = try await reader.freshDescription()
+            #expect(description.modelName == "H590")
+            #expect(description.manufacturer == "Hegel")
+            #expect(policy.acceptsRenderer(modelName: description.modelName))
+        }
+    }
+
     private func readsThroughCoreHTTPClient(_ capture: CaptureHTTP, status: String) async throws {
         let http: any HTTPClient = capture
         let reader = RendererReader(descriptionURL: LiveCapture.descriptionURL, http: http)
