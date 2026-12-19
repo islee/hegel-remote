@@ -1,26 +1,53 @@
 // AmpAddress.swift: where the remembered amplifier is, and how the user named it.
 //
 // Purpose: the one value the app persists to find the amp again (manual entry or a discovery result).
-// Context: `modelID` indexes `AmpModel.all`; H590 is assumed when unknown because it is the only model with
-//   a live-verified input table. Pure Foundation.
+// Context: `modelID` indexes `AmpModel.all`; the H590 is the default for the controls when the model is unknown,
+//   because it is the only model with a live-verified input table. `modelSource` records whether the id was
+//   detected, chosen or assumed; only the first two may carry a streamer play policy. Pure Foundation.
 // Dependencies: HegelProtocol (AmpModel).
 import Foundation
 import HegelProtocol
 
+/// Where a saved amp's model id came from. Only `.detected` and `.userChosen` may carry a streamer play policy (C7, #51).
+public enum ModelSource: String, Sendable, Codable, CaseIterable {
+    /// Matched from the amp's Bonjour name by discovery.
+    case detected
+    /// Picked by the user in Setup or Settings.
+    case userChosen
+    /// Nobody said: the H590 default for the controls, never for streamer policy.
+    case assumed
+}
+
 public struct AmpAddress: Hashable, Sendable, Codable {
     public var host: String
     public var port: UInt16
-    public var modelID: String
+    public private(set) var modelID: String
+    public private(set) var modelSource: ModelSource
     /// Optional user label ("Living room"); nil shows just the model.
     public var name: String?
 
     public static let defaultPort: UInt16 = 50001
 
-    public init(host: String, port: UInt16 = AmpAddress.defaultPort, modelID: String = AmpModel.h590.id, name: String? = nil) {
+    public init(host: String, port: UInt16 = AmpAddress.defaultPort, modelID: String = AmpModel.h590.id,
+                modelSource: ModelSource = .assumed, name: String? = nil) {
         self.host = host
         self.port = port
         self.modelID = modelID
+        self.modelSource = modelSource
         self.name = name
+    }
+
+    public init(host: String, port: UInt16, detected model: AmpModel?) {
+        self.host = host
+        self.port = port
+        self.modelID = model?.id ?? AmpModel.h590.id
+        self.modelSource = model == nil ? .assumed : .detected
+        self.name = nil
+    }
+
+    public mutating func setModel(_ id: String, source: ModelSource) {
+        modelID = id
+        modelSource = source
     }
 
     public var model: AmpModel { AmpModel.model(id: modelID) ?? .h590 }

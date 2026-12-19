@@ -10,7 +10,8 @@
 //   The streamer play guard's state (volume ceiling, latch, last own stream) is one JSON blob read only when no
 //   overriding domain (launch arguments, registration, global) holds its key: there, and for an unreadable blob, it
 //   reads as latched with the ceiling at the model's minimum, so no launch argument can raise the ceiling or clear
-//   the latch. The experimental streamer Play
+//   the latch. The amp's model provenance is stored beside its id; an assumed model carries no streamer
+//   play policy (`streamerPolicySpec`). The experimental streamer Play
 //   switch is deliberately not persisted (it lives in `AmpController` memory, off at every launch). While an
 //   overriding domain holds the guard state, the ceiling edit and the latch clear are refused (see
 //   `streamerPlaySettingsEditable`).
@@ -23,7 +24,7 @@ public final class SettingsStore {
     public static let shared = SettingsStore()
 
     enum Key {
-        static let ampHost = "ampHost", ampPort = "ampPort", ampModelID = "ampModelID", ampName = "ampName"
+        static let ampHost = "ampHost", ampPort = "ampPort", ampModelID = "ampModelID", ampModelSource = "ampModelSource", ampName = "ampName"
         // `skinID` is the pre-pairing single-skin key; it is only read, once, to migrate.
         static let skinID = "skinID", volumeControl = "volumeControl"
         static let appearance = "appearance", lightSkinID = "lightSkinID", darkSkinID = "darkSkinID"
@@ -44,6 +45,7 @@ public final class SettingsStore {
             defaults.set(ampAddress?.host, forKey: Key.ampHost)
             defaults.set(ampAddress.map { Int($0.port) }, forKey: Key.ampPort)
             defaults.set(ampAddress?.modelID, forKey: Key.ampModelID)
+            defaults.set(ampAddress?.modelSource.rawValue, forKey: Key.ampModelSource)
             defaults.set(ampAddress?.name, forKey: Key.ampName)
         }
     }
@@ -111,6 +113,9 @@ public final class SettingsStore {
                 host: host,
                 port: (1...65535).contains(port) ? UInt16(port) : AmpAddress.defaultPort,
                 modelID: defaults.string(forKey: Key.ampModelID) ?? AmpModel.h590.id,
+                modelSource: Self.ampAddressIsOverridden(defaults)
+                    ? .assumed
+                    : defaults.string(forKey: Key.ampModelSource).flatMap(ModelSource.init(rawValue:)) ?? .assumed,
                 name: defaults.string(forKey: Key.ampName))
         } else {
             ampAddress = nil
@@ -172,9 +177,43 @@ public final class SettingsStore {
     /// The Stepper's bounds for `maxStreamerPlayVolume`: the model's volume range, the same source as the clamp.
     public var streamerPlayCeilingRange: ClosedRange<Int> { capabilities.volumeRange }
 
-    /// How Settings presents streamer playback, from the exact model-id row only (C7), as `streamerPlayPolicy`.
+    /// The streamer row the play guard may use: the exact model-id row (C7), and none for an assumed model (#51).
+    var streamerPolicySpec: StreamerSpec? {
+        guard let address = ampAddress, address.modelSource != .assumed else { return nil }
+        return ModelCapabilities.exactMatch(address.modelID)?.streamer
+    }
+
+    /// Picks the model in Settings or Setup: nil is "Not sure" (keeps the id for the controls, marks it assumed).
+    public func setModel(_ id: String?) {
+        guard let current = ampAddress else { return }
+        ampAddress?.setModel(id ?? current.modelID, source: id == nil ? .assumed : .userChosen)
+    }
+
+    /// The picker's selection: nil while the model is assumed.
+    public var chosenModelID: String? {
+        guard let address = ampAddress, address.modelSource != .assumed else { return nil }
+        return address.modelID
+    }
+
+    /// The picker row for "Not sure", naming the model whose controls the app keeps using (the H590 when none is saved).
+    public static func notSureModelLabel(modelID: String? = nil) -> String {
+        let model = modelID.flatMap { AmpModel.model(id: $0) } ?? .h590
+        return "Not sure (\(model.displayName) controls)"
+    }
+
+    /// The Settings picker's "Not sure" row, from the saved amp's kept id.
+    public var notSureModelLabel: String { Self.notSureModelLabel(modelID: ampAddress?.modelID) }
+
+    /// Shown under the amplifier section while the model is assumed; nil otherwise.
+    public var modelSourceNote: String? {
+        ampAddress?.modelSource == .assumed
+            ? "Model not confirmed: the app does not start playback on the amp's streamer until you choose the model above."
+            : nil
+    }
+
+    /// How Settings presents streamer playback, from the exact model-id row of a detected or chosen model, as `streamerPlayPolicy`.
     public var streamerPlayMode: StreamerPlayMode {
-        StreamerPlayMode(ModelCapabilities.exactMatch(ampAddress?.modelID)?.streamer)
+        StreamerPlayMode(streamerPolicySpec)
     }
 
     /// The Settings section shows for a model with a streamer, and whenever a latch is set (even after a model change).
@@ -204,9 +243,9 @@ public final class SettingsStore {
     }
 
     /// The guard's policy for one start. The behaviour and the streamer input come only from an exact model-id row
-    /// (C7): an unknown id, which `capabilities` maps to the H590, is `.unmeasured` with no streamer input.
+    /// of a detected or chosen model (C7): an unknown or assumed id is `.unmeasured` with no streamer input.
     public func streamerPlayPolicy(allowUnmeasured: Bool) -> PlayPolicy {
-        let streamer = ModelCapabilities.exactMatch(ampAddress?.modelID)?.streamer
+        let streamer = streamerPolicySpec
         return PlayPolicy(behaviour: streamer?.playVolume ?? .unmeasured, streamerInput: streamer?.input,
                           ceiling: maxStreamerPlayVolume, allowUnmeasured: allowUnmeasured, latched: streamerPlayLatch != nil)
     }
@@ -282,6 +321,16 @@ public final class SettingsStore {
         guard !streamerGuardIsOverridden(defaults) else { return unreadable }
         guard defaults.object(forKey: Key.streamerGuard) != nil else { return StreamerGuardSettings() }
         return load(StreamerGuardSettings.self, key: Key.streamerGuard, from: defaults) ?? unreadable
+    }
+
+    /// True when an overriding domain sets the host, port or model id without also setting the source: the stored
+    /// source then describes a different amp or model, so the pair reads as assumed (#51).
+    private static func ampAddressIsOverridden(_ defaults: UserDefaults) -> Bool {
+        let overriding = [UserDefaults.argumentDomain, UserDefaults.registrationDomain].map { defaults.volatileDomain(forName: $0) }
+            + [defaults.persistentDomain(forName: UserDefaults.globalDomain) ?? [:]]
+        return overriding.contains { domain in
+            [Key.ampHost, Key.ampPort, Key.ampModelID].contains { domain[$0] != nil } && domain[Key.ampModelSource] == nil
+        }
     }
 
     private static func streamerGuardIsOverridden(_ defaults: UserDefaults) -> Bool {

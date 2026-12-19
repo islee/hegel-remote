@@ -48,7 +48,7 @@ The media library (`MediaServers`, `LibraryBrowser`) is read-only: it sends only
   ceiling at the model's minimum, so no launch argument can raise the ceiling or clear the latch, and Settings refuses the ceiling edit and the clear
   in that state (`streamerPlaySettingsEditable`).
 - `allowStreamerPlay` (experimental play on an unmeasured model) is session-only: never persisted, off at every launch.
-- An unknown model id is `.unmeasured`, never the H590 fallback; policy comes only from an exact model-id row.
+- An unknown model id is `.unmeasured`, never the H590 fallback; policy comes only from an exact model-id row, and an assumed model id (manual entry without a pick, discovery without a name match, an install from before #51) gets no streamer policy until the user picks the model.
 - Siri and Shortcuts intents hold no controller, so a volume change from an intent inside a watch window is read as
   an excursion: it is restored and latches (the safe direction).
 - A radio station URL is the same for every control point, so another app playing the same station reads as own and
