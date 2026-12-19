@@ -15,6 +15,9 @@ The media library (`MediaServers`, `LibraryBrowser`) is read-only: it sends only
   serialised. The step-by-step sequence lives in `Docs/architecture.md` ("Streamer play guard"); in short, the
   baseline volume and mute read opens the watch window before any input switch, the ceiling is checked before and
   after a switch, and the renderer is synced to the amp before the URI and Play.
+- Every start fetches the renderer's description afresh (one GET per start) and continues only when its `modelName`
+  is one of the model row's `rendererModelNames`; otherwise `.rendererUnconfirmed`, with no input switch and no write.
+  `friendlyName` is user-set and never used.
 - The permit: `PlayPermit` is a `~Copyable` token with a `fileprivate init` in `PlayGuard.swift`. `RendererTransport`'s
   `setURI`, `play` and `setVolume` each take one `consuming`, so no other file compiles those writes and a permit
   cannot be spent twice. The guard mints one per write, just before it.

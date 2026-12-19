@@ -5,7 +5,8 @@
 //   Adding H390/H190/H95/Röst support later is a change to this table, not to a view. The streamer row is data
 //   too: `.automatic` on a model's streamer input resolves through `StreamerSpec` to the read-only amp-streamer target,
 //   and `StreamerSpec.playVolume` is the play guard's policy, looked up only by `exactMatch` (no H590 fallback).
-//   `StreamerSpec.sinkProtocolInfo` is the library's fallback sink when the live read fails.
+//   `StreamerSpec.sinkProtocolInfo` is the library's fallback sink when the live read fails,
+//   and `rendererModelNames`, which the play guard requires of the renderer at every start.
 // Context: every Hegel IP-control sheet in our sources exposes the same five commands (p/i/v/m/r), so all
 //   models get the same controls; only the H590 was verified against a live amp. The others are listed as
 //   "untested" so the picker can show them, and the UI says so.
@@ -42,15 +43,20 @@ public struct StreamerSpec: Hashable, Sendable {
     /// The renderer's `GetProtocolInfo` Sink as recorded in Docs/capabilities.md §2 (mimes and rates [L 2026-12-17];
     /// the fourth field and parameter spelling are not recorded), used only when the live read fails.
     public let sinkProtocolInfo: [String]
+    /// The renderer description `modelName` values this row accepts, exact after trimming (H590: `H590` in live captures A
+    /// and B [L 2026-12-17/18]); empty accepts none, so the play guard refuses (#67).
+    public let rendererModelNames: Set<String>
 
     public init(input: Int, descriptionPort: Int, descriptionPath: String, airPlayInfoPort: Int,
-                playVolume: UPnPVolumeBehaviour = .unmeasured, sinkProtocolInfo: [String] = []) {
+                playVolume: UPnPVolumeBehaviour = .unmeasured, sinkProtocolInfo: [String] = [],
+                rendererModelNames: Set<String> = []) {
         self.input = input
         self.descriptionPort = descriptionPort
         self.descriptionPath = descriptionPath
         self.airPlayInfoPort = airPlayInfoPort
         self.playVolume = playVolume
         self.sinkProtocolInfo = sinkProtocolInfo
+        self.rendererModelNames = rendererModelNames
     }
 }
 
@@ -110,7 +116,7 @@ public struct ModelCapabilities: Hashable, Sendable {
                     "http-get:*:audio/L16;rate=48000;channels=1:*", "http-get:*:audio/L16;rate=48000;channels=2:*",
                     "http-get:*:audio/mpeg:*", "http-get:*:audio/mp4:*", "http-get:*:audio/vnd.dlna.adts:*",
                     "http-get:*:audio/3gpp:*", "http-get:*:audio/x-ms-wma:*", "http-get:*:application/ogg:*",
-                ])),
+                ], rendererModelNames: ["H590"])),
         ModelCapabilities(
             modelID: AmpModel.h390.id, controls: allControls, volumeRange: 0...100, support: .untested,
             notes: "Same IP commands per Hegel's sheet (2024). Inputs 1-10. Not tried on a real unit.", streamer: nil),

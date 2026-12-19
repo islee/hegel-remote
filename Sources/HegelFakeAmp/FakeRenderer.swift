@@ -7,7 +7,7 @@
 // Context: development only; Apple-only. Never imports HegelStreamer: requests are read with a private XML parser and
 //   replies come from the literal templates below, so a test that reads the fake through `RendererReader` checks two
 //   independent codecs. `/info` is served on this renderer's own port, never 7000 (on a Mac, 7000 is the Mac's own
-//   AirPlay receiver). Control paths are deliberately not `/AVTransport...`. State sits under `lock`; the lock is never
+//   AirPlay receiver). The description's `modelName` is an option, changeable at run time. Control paths are deliberately not `/AVTransport...`. State sits under `lock`; the lock is never
 //   held across a call into FakeAmp or the `onAction` hook.
 // Strict mode: `Options.declaredWrites` non-nil makes the fake a test-side tripwire. It still answers every request as
 //   usual, and `undeclared` collects each received write action (any action but Get* and Browse) outside the set and
@@ -34,6 +34,8 @@ public final class FakeRenderer: @unchecked Sendable {
         public var failing: Set<String> = []
         public var airPlayFlags = 0x4
         public var realtimeClock = false
+        /// The description's `modelName`; nil omits the element.
+        public var modelName: String? = "H590"
         /// nil: not strict. A set: strict, and `undeclared` records every write action outside it and every fault 401.
         public var declaredWrites: Set<String>? = nil
         public init() {}
@@ -60,6 +62,8 @@ public final class FakeRenderer: @unchecked Sendable {
     private var metadata = ""
     private var position: Double = 0
     private var flags: Int
+    private var modelName: String?
+    private var descriptionGets = 0
     private var hook: (@Sendable (Request) -> Void)?
     private var clock: Task<Void, Never>?
     private var playGeneration = 0
@@ -72,6 +76,7 @@ public final class FakeRenderer: @unchecked Sendable {
         self.options = options
         volume = options.initialVolume
         flags = options.airPlayFlags
+        modelName = options.modelName
     }
 
     public static func start(port: UInt16 = 0, amp: FakeAmp? = nil, events: EventLog? = nil,
@@ -115,6 +120,11 @@ public final class FakeRenderer: @unchecked Sendable {
     public var undeclared: [String] { locked { undeclaredLog } }
 
     public func setAirPlayFlags(_ value: Int) { locked { flags = value } }
+
+    public func setModelName(_ name: String?) { locked { modelName = name } }
+
+    /// How many description GETs were served (not logged to the `EventLog`).
+    public var descriptionFetches: Int { locked { descriptionGets } }
 
     public func stop() {
         clock?.cancel()
@@ -182,7 +192,8 @@ public final class FakeRenderer: @unchecked Sendable {
     private func handle(_ request: FakeHTTPListener.Request) -> FakeHTTPListener.Response {
         let path = String(request.path.split(separator: "?", maxSplits: 1, omittingEmptySubsequences: false).first ?? "")
         if request.method == "GET", path == "/description.xml" {
-            return .init(status: 200, body: Data(Self.descriptionXML.utf8))
+            let name = locked { descriptionGets += 1; return modelName }
+            return .init(status: 200, body: Data(Self.descriptionXML(modelName: name).utf8))
         }
         if request.method == "GET", path == "/info" {
             let info: [String: Any] = ["model": "H590", "name": "FAKEAMP", "statusFlags": locked { flags }]
@@ -385,10 +396,12 @@ public final class FakeRenderer: @unchecked Sendable {
         + "<UPnPError xmlns=\"urn:schemas-upnp-org:control-1-0\"><errorCode>{CODE}</errorCode>"
         + "<errorDescription>{DESCRIPTION}</errorDescription></UPnPError></detail></s:Fault></s:Body></s:Envelope>"
 
-    private static let descriptionXML = "<?xml version=\"1.0\"?>"
+    private static func descriptionXML(modelName: String?) -> String {
+        "<?xml version=\"1.0\"?>"
         + "<root xmlns=\"urn:schemas-upnp-org:device-1-0\"><specVersion><major>1</major><minor>0</minor></specVersion>"
         + "<device><deviceType>urn:schemas-upnp-org:device:MediaRenderer:1</deviceType>"
-        + "<friendlyName>FAKEAMP H590</friendlyName><manufacturer>Fake</manufacturer><modelName>H590</modelName>"
+        + "<friendlyName>FAKEAMP H590</friendlyName><manufacturer>Fake</manufacturer>"
+        + (modelName.map { "<modelName>\(xmlEscape($0))</modelName>" } ?? "")
         + "<serviceList>"
         + "<service><serviceType>urn:schemas-upnp-org:service:AVTransport:1</serviceType>"
         + "<serviceId>urn:upnp-org:serviceId:AVTransport</serviceId><controlURL>/ctl/r-avt</controlURL><eventSubURL>/evt/r-avt</eventSubURL></service>"
@@ -397,6 +410,7 @@ public final class FakeRenderer: @unchecked Sendable {
         + "<service><serviceType>urn:schemas-upnp-org:service:ConnectionManager:1</serviceType>"
         + "<serviceId>urn:upnp-org:serviceId:ConnectionManager</serviceId><controlURL>/ctl/r-cm</controlURL><eventSubURL>/evt/r-cm</eventSubURL></service>"
         + "</serviceList></device></root>"
+    }
 
     private static let sink = "http-get:*:audio/flac:*,http-get:*:audio/x-flac:*,http-get:*:audio/wav:*,http-get:*:audio/x-wav:*,"
         + "http-get:*:audio/L16;rate=44100;channels=2:*,http-get:*:audio/L16;rate=44100;channels=1:*,"

@@ -139,6 +139,43 @@ func makeDefaults() -> UserDefaults {
         #expect(noHost.object(forKey: "ampAddress") == nil)
     }
 
+    @Test func legacyKeysWithoutAnIdMigrateAsAssumed() {
+        let d = makeDefaults()
+        d.set("  10.0.0.1 ", forKey: "ampHost")
+        d.set("detected", forKey: "ampModelSource")
+        d.set("", forKey: "ampName")
+        let s = SettingsStore(defaults: d)
+        #expect(s.ampAddress == AmpAddress(host: "10.0.0.1", port: 50001, modelID: "h590", modelSource: .assumed))
+        #expect(s.ampAddress?.name == nil)
+        #expect(s.streamerPolicySpec == nil)
+        #expect(SettingsStore(defaults: d).ampAddress == s.ampAddress)
+
+        let wrongType = makeDefaults()
+        wrongType.set("10.0.0.1", forKey: "ampHost")
+        wrongType.set(["h390"], forKey: "ampModelID")
+        wrongType.set("userChosen", forKey: "ampModelSource")
+        #expect(SettingsStore(defaults: wrongType).ampAddress?.modelSource == .assumed)
+        #expect(SettingsStore(defaults: wrongType).streamerPolicySpec == nil)
+    }
+
+    @Test func leftoverLegacyKeysAreDroppedWhenTheStoredValueExists() {
+        let d = makeDefaults()
+        d.set(AmpAddress(host: "10.0.0.2", port: 50001, modelID: "h390", modelSource: .userChosen).storedDictionary,
+              forKey: "ampAddress")
+        d.set("10.0.0.1", forKey: "ampHost")
+        d.set(50002, forKey: "ampPort")
+        d.set("h590", forKey: "ampModelID")
+        d.set("detected", forKey: "ampModelSource")
+        d.set("Old", forKey: "ampName")
+        let s = SettingsStore(defaults: d)
+        #expect(s.ampAddress?.host == "10.0.0.2")
+        for key in ["ampHost", "ampPort", "ampModelID", "ampModelSource", "ampName"] {
+            #expect(d.object(forKey: key) == nil)
+        }
+        s.forgetAmp()
+        #expect(SettingsStore(defaults: d).ampAddress == nil)
+    }
+
     @Test func pairingDefaultsAndLaunchArguments() {
         let s = SettingsStore(defaults: makeDefaults())
         #expect(s.appearance == .system && s.skinPairing == .default)

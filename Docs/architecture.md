@@ -164,7 +164,10 @@ A Play on the amp's own renderer may set the amp to a stale UPnP volume (38 vs 2
    input. Policy comes only from an exact model-id row of a detected or chosen model (an unknown id is `.unmeasured`, never the H590 fallback; an assumed one is refused `.modelAssumed` before the guard).
 2. Its own short IP session (`AmpSession`, never the controller's socket); no reply within `freshRead`: refused.
 3. `-p.?`; in standby: `-p.1`, read back, refused `.ampStarting` (press Play again). `.advance` never powers on or
-   switches input: it is refused unless the amp is on and on the streamer input.
+   switches input: it is refused unless the amp is on and on the streamer input. Then the renderer's description is
+   fetched afresh and its `modelName` must be one of the model row's `rendererModelNames` (the H590 reports `H590`);
+   otherwise, or with no answer, refused `.rendererUnconfirmed` before any input switch or renderer write; the writes
+   of that start use that description.
 4. Baseline `-v.?` / `-m.?`, read before the input switch; the watch window opens here.
 5. `-i.?`, `-i.<n>` only when it differs, then read again (a rise is an excursion). Above the user ceiling: refused.
 6. UPnP `SetVolume(v)`, `GetVolume` must equal v.

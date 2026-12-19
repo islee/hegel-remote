@@ -27,7 +27,7 @@ A network stream to the amp is silent unless input 12 is selected, so whatever s
 | Source | How a sender finds it | Endpoint [L 2026-12-17] | Notes |
 |---|---|---|---|
 | AirPlay 2 | Bonjour `_airplay._tcp` "H590", `_raop._tcp` "D8F710D3E204@H590" | TCP 7000 | The sender holds the queue and the controls |
-| UPnP / DLNA renderer | SSDP (answered 2026-11-16 [L]; answered neither multicast nor unicast search on 2026-12-17 [L]) | HTTP 38400, `/description.xml` | DLNA DMR-1.50, MediaRenderer:1. The controller pushes a URL and the amp fetches it |
+| UPnP / DLNA renderer | SSDP (answered 2026-11-16 [L]; answered neither multicast nor unicast search on 2026-12-17 [L]) | HTTP 38400, `/description.xml` | DLNA DMR-1.50, MediaRenderer:1. The controller pushes a URL and the amp fetches it; description `manufacturer` Hegel, `modelName` H590 (checked at every app start, #67) [L 2026-12-17] |
 | Spotify Connect | Bonjour `_spotify-connect._tcp` "H590" | HTTP 9095, `/zc/0` | Spotify app only; Web API control needs Premium [R] |
 | Roon Ready | Roon's own discovery | not probed | Listed by Hegel [R]; no `_roon._tcp` record (Roon does not use Bonjour, so absence proves nothing) |
 | TIDAL Connect, Qobuz Connect | n/a | n/a | Hegel lists them for H150/H400/H600, not the H590 [R 2026-12-17] |
