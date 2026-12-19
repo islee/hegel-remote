@@ -100,7 +100,7 @@ struct SettingsView: View {
                     get: { settings.chosenModelID },
                     set: { settings.setModel($0) })
                 ) {
-                    Text(SettingsStore.notSureModelLabel).tag(String?.none)
+                    Text(settings.notSureModelLabel).tag(String?.none)
                     ForEach(ModelCapabilities.all, id: \.modelID) { cap in Text(cap.pickerLabel).tag(Optional(cap.modelID)) }
                 }
                 TextField("Name", text: Binding(

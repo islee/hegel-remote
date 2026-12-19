@@ -113,7 +113,9 @@ public final class SettingsStore {
                 host: host,
                 port: (1...65535).contains(port) ? UInt16(port) : AmpAddress.defaultPort,
                 modelID: defaults.string(forKey: Key.ampModelID) ?? AmpModel.h590.id,
-                modelSource: defaults.string(forKey: Key.ampModelSource).flatMap(ModelSource.init(rawValue:)) ?? .assumed,
+                modelSource: Self.ampAddressIsOverridden(defaults)
+                    ? .assumed
+                    : defaults.string(forKey: Key.ampModelSource).flatMap(ModelSource.init(rawValue:)) ?? .assumed,
                 name: defaults.string(forKey: Key.ampName))
         } else {
             ampAddress = nil
@@ -193,8 +195,14 @@ public final class SettingsStore {
         return address.modelID
     }
 
-    /// The picker row for "Not sure".
-    public static let notSureModelLabel = "Not sure (\(AmpModel.h590.displayName) controls)"
+    /// The picker row for "Not sure", naming the model whose controls the app keeps using (the H590 when none is saved).
+    public static func notSureModelLabel(modelID: String? = nil) -> String {
+        let model = modelID.flatMap { AmpModel.model(id: $0) } ?? .h590
+        return "Not sure (\(model.displayName) controls)"
+    }
+
+    /// The Settings picker's "Not sure" row, from the saved amp's kept id.
+    public var notSureModelLabel: String { Self.notSureModelLabel(modelID: ampAddress?.modelID) }
 
     /// Shown under the amplifier section while the model is assumed; nil otherwise.
     public var modelSourceNote: String? {
@@ -313,6 +321,16 @@ public final class SettingsStore {
         guard !streamerGuardIsOverridden(defaults) else { return unreadable }
         guard defaults.object(forKey: Key.streamerGuard) != nil else { return StreamerGuardSettings() }
         return load(StreamerGuardSettings.self, key: Key.streamerGuard, from: defaults) ?? unreadable
+    }
+
+    /// True when an overriding domain sets the host, port or model id without also setting the source: the stored
+    /// source then describes a different amp or model, so the pair reads as assumed (#51).
+    private static func ampAddressIsOverridden(_ defaults: UserDefaults) -> Bool {
+        let overriding = [UserDefaults.argumentDomain, UserDefaults.registrationDomain].map { defaults.volatileDomain(forName: $0) }
+            + [defaults.persistentDomain(forName: UserDefaults.globalDomain) ?? [:]]
+        return overriding.contains { domain in
+            [Key.ampHost, Key.ampPort, Key.ampModelID].contains { domain[$0] != nil } && domain[Key.ampModelSource] == nil
+        }
     }
 
     private static func streamerGuardIsOverridden(_ defaults: UserDefaults) -> Bool {
