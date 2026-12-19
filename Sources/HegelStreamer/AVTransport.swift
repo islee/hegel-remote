@@ -2,7 +2,7 @@
 //
 // Purpose: `RendererReader` reads what a UPnP renderer reports it is playing; it can send no write.
 // Context: every call goes through `SOAPClient` and the closed `ReadAction` set. The device description is fetched once
-//   and cached. `trace` receives each response body (the description first, under the name "description"), so a CLI
+//   and cached; `freshDescription()` re-fetches and replaces it. `trace` receives each response body (the description first, under the name "description"), so a CLI
 //   can show raw bodies without the reader exposing its HTTP. Bodies can carry titles and tokenised stream URLs.
 // Dependencies: Foundation, StreamerHTTP.swift, DeviceDescription.swift, DIDLLite.swift.
 import Foundation
@@ -109,6 +109,14 @@ public actor RendererReader {
 
     public func description() async throws -> DeviceDescription {
         if let cached { return cached }
+        let parsed = try await DeviceDescription.fetch(descriptionURL, http: http, trace: trace)
+        cached = parsed
+        return parsed
+    }
+
+    /// Fetches the description again and replaces the cached one, so the calls that follow use what was just read
+    /// (the play guard's model check at every start, #67).
+    public func freshDescription() async throws -> DeviceDescription {
         let parsed = try await DeviceDescription.fetch(descriptionURL, http: http, trace: trace)
         cached = parsed
         return parsed

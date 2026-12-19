@@ -10,6 +10,8 @@
 // Context: the sequence (R2.3 F1-F14 and conditions C1-C10 of the stage-1 plan), in order:
 //   precheck (latch, policy, streamer input) before any write; one short IP session of its own (`AmpSession`, never the
 //   controller's socket); power read, and from standby `-p.1`, read back, refuse `.ampStarting` (C10, two taps);
+//   the renderer's description fetched afresh and its `modelName` matched to the model row, else refused
+//   `.rendererUnconfirmed` (#67);
 //   baseline `-v.?`/`-m.?` BEFORE the input switch, which opens the watch window (C1); input read, `-i.<n>` only when it
 //   differs (C8), then a second read; ceiling (C2); renderer volume set to v and read back; at a push or advance the
 //   ledger records "own" and the URI is loaded (C3); IP re-read (a lower value: once more with the minimum, else refuse);
@@ -37,7 +39,7 @@ struct PlayPermit: ~Copyable, Sendable {
 
 /// Why the guard did not play, or why it latched.
 public enum PlayRefusal: String, Sendable, Codable, Equatable, CaseIterable {
-    case latched, unmeasured, unsafe, noStreamer, modelAssumed, notOnStreamer, ampUnreachable, ampStarting, aboveCeiling
+    case latched, unmeasured, unsafe, noStreamer, modelAssumed, rendererUnconfirmed, notOnStreamer, ampUnreachable, ampStarting, aboveCeiling
     case syncFailed, volumeMoved, rendererFailed, nothingToResume, neverPlaying, volumeUp, unmuted, settingsUnreadable
 
     public var message: String {
@@ -47,6 +49,7 @@ public enum PlayRefusal: String, Sendable, Codable, Equatable, CaseIterable {
         case .unsafe: "Playing on this amp's streamer is not safe: it jumps to its own volume."
         case .noStreamer: "This amp model has no known streamer."
         case .modelAssumed: "The amp model is not confirmed; choose it in Settings to play on its streamer."
+        case .rendererUnconfirmed: "The streamer at the amp's address did not report this amp's model; nothing was played."
         case .notOnStreamer: "The amp is not on its streamer input."
         case .ampUnreachable: "The amplifier did not answer in time; nothing was played."
         case .ampStarting: "The amp is starting; press Play again."
@@ -79,16 +82,29 @@ public enum PlayRequest: Equatable, Sendable {
 public struct PlayPolicy: Equatable, Sendable {
     public var behaviour: UPnPVolumeBehaviour
     public var streamerInput: Int?
+    public var rendererModelNames: Set<String>
     public var ceiling: Int
     public var allowUnmeasured: Bool
     public var latched: Bool
 
-    public init(behaviour: UPnPVolumeBehaviour, streamerInput: Int?, ceiling: Int, allowUnmeasured: Bool, latched: Bool) {
+    public init(behaviour: UPnPVolumeBehaviour, streamerInput: Int?, rendererModelNames: Set<String>, ceiling: Int,
+                allowUnmeasured: Bool, latched: Bool) {
         self.behaviour = behaviour
         self.streamerInput = streamerInput
+        self.rendererModelNames = rendererModelNames
         self.ceiling = ceiling
         self.allowUnmeasured = allowUnmeasured
         self.latched = latched
+    }
+
+    /// True when the renderer's reported model name, trimmed, is one of `rendererModelNames` (#67).
+    public func acceptsRenderer(modelName: String?) -> Bool {
+        Self.accepts(modelName, names: rendererModelNames)
+    }
+
+    static func accepts(_ modelName: String?, names: Set<String>) -> Bool {
+        guard let trimmed = modelName?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty else { return false }
+        return names.contains(trimmed)
     }
 }
 
@@ -184,7 +200,8 @@ actor PlayGuard {
         guard let input = policy.streamerInput else { return .refused(.noStreamer) }
         do {
             return try await AmpSession.run(target.amp, connectTimeout: seconds(timing.freshRead)) { client in
-                await self.run(request, input: input, ceiling: policy.ceiling, transport: target.transport, client: client)
+                await self.run(request, input: input, ceiling: policy.ceiling,
+                                 rendererModelNames: policy.rendererModelNames, transport: target.transport, client: client)
             }
         } catch {
             return .refused(.ampUnreachable)
@@ -193,7 +210,7 @@ actor PlayGuard {
 
     // MARK: The sequence
 
-    private func run(_ request: PlayRequest, input: Int, ceiling: Int, transport: RendererTransport,
+    private func run(_ request: PlayRequest, input: Int, ceiling: Int, rendererModelNames: Set<String>, transport: RendererTransport,
                      client: AmpClient) async -> PlayOutcome {
         generation += 1
         let run = generation
@@ -220,6 +237,8 @@ actor PlayGuard {
                 _ = try await exchange(.power(.query), client) { if case .power(let p) = $0, p { p } else { nil } }
                 return .refused(.ampStarting)
             }
+            guard let reported = try? await transport.reader.freshDescription(),
+                  PlayPolicy.accepts(reported.modelName, names: rendererModelNames) else { return .refused(.rendererUnconfirmed) }
             let baseline = try await readVolume(client)
             let muted = try await exchange(.mute(.query), client) { if case .mute(let m) = $0 { m } else { nil } }.value
             await open(Window(accepted: baseline.value, muted: muted), after: baseline.index, client: client)
