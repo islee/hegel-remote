@@ -52,7 +52,11 @@ connection events to `phase`.
 ### SettingsStore (`Sources/HegelRemoteCore/SettingsStore.swift`)
 All persistence, UserDefaults-backed (free-account signing: no App Groups needed because intents run in the app
 process). Scalars under plain keys (so `-lightSkinID silver` launch arguments override them, which the screenshot
-script uses); collections as JSON. Holds: `AmpAddress` (host, port, model id, name; `ampModelSource` records whether the id was detected, chosen or assumed, and an absent key reads as assumed), `appearance`, the skin
+script uses); collections as JSON. Holds: `AmpAddress` as one dictionary value `ampAddress` (host, port, model id, model source: detected / chosen / assumed, and name; an absent or unknown source reads as assumed). Only a launch argument may override it, and then whole
+(`-ampAddress '{host=127.0.0.1;port=50001;modelID=h590;modelSource=userChosen;}'`, an old-style plist: the
+argument parser drops JSON); any other overriding domain naming it, or any pre-#68 scalar address key in an
+overriding domain, leaves the app with no amp for that run, and while overridden address edits are session-only.
+The scalar keys of earlier builds are migrated once (no source: assumed) and removed. Also holds: `appearance`, the skin
 pairing (`lightSkinID`, `darkSkinID`), `iconChoice`, `iconFollowsModel`, `volumeControlOverride`,
 `[InputSetting]`, `[CustomButton]`, `[Skin]` user skins, the Plex client id, and the streamer play guard's state
 (`maxStreamerPlayVolume`, default 70; `streamerPlayLatch`; `lastOwnStreamURI`) as one JSON value, so no launch

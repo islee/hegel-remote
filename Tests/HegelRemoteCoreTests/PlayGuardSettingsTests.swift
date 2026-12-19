@@ -51,8 +51,6 @@ extension PlayGuardTests {
         let settings = SettingsStore(defaults: d)
         settings.ampAddress = AmpAddress(host: "127.0.0.1", modelID: AmpModel.h390.id, modelSource: .userChosen)
         #expect(SettingsStore(defaults: d).ampAddress?.modelSource == .userChosen)
-        d.removeObject(forKey: "ampModelSource")
-        #expect(SettingsStore(defaults: d).ampAddress?.modelSource == .assumed)
         settings.setModel("h390")
         #expect(settings.ampAddress?.modelSource == .userChosen)
         #expect(SettingsStore(defaults: d).ampAddress?.modelSource == .userChosen)
@@ -65,33 +63,72 @@ extension PlayGuardTests {
         #expect(settings.modelSourceNote != nil)
     }
 
-    private func withArguments(_ d: UserDefaults, _ values: [String: Any], _ body: () -> Void) {
-        let saved = d.volatileDomain(forName: UserDefaults.argumentDomain)
-        d.setVolatileDomain(saved.merging(values) { $1 }, forName: UserDefaults.argumentDomain)
-        defer { d.setVolatileDomain(saved, forName: UserDefaults.argumentDomain) }
-        body()
+    private static let stored = AmpAddress(host: "10.0.0.1", port: 50001, modelID: "h390", modelSource: .userChosen, name: "Desk")
+
+    @Test func argumentAddressSuppliesAllOrNone() {
+        let d = makeDefaults()
+        SettingsStore(defaults: d).ampAddress = Self.stored
+        let whole: [String: Any] = ["host": "127.0.0.1", "port": "50001", "modelID": "h590", "modelSource": "userChosen"]
+        let s = SettingsStore(defaults: d, overriding: .init(argument: ["ampAddress": whole]))
+        #expect(s.ampAddress == AmpAddress(host: "127.0.0.1", port: 50001, modelID: "h590", modelSource: .userChosen))
+        #expect(s.ampAddressOverridden)
+        #expect(s.streamerPolicySpec != nil)
+        var noSource = whole
+        noSource["modelSource"] = nil
+        let t = SettingsStore(defaults: d, overriding: .init(argument: ["ampAddress": noSource]))
+        #expect(t.ampAddress?.modelSource == .assumed)
+        #expect(t.streamerPolicySpec == nil)
+        let u = SettingsStore(defaults: d, overriding: .init(argument: ["ampAddress": "NO"]))
+        #expect(u.ampAddress == nil)
+        #expect(u.ampAddressOverridden)
     }
 
-    @Test func overridingArgumentDemotesAStoredModelSource() {
+    @Test func legacyKeyOverrideSuppliesNoAddress() {
         let d = makeDefaults()
-        SettingsStore(defaults: d).ampAddress = AmpAddress(host: "127.0.0.1", modelID: AmpModel.h390.id, modelSource: .userChosen)
-        withArguments(d, ["ampModelID": "h590"]) {
-            let s = SettingsStore(defaults: d)
-            #expect(s.ampAddress?.modelID == "h590" && s.ampAddress?.modelSource == .assumed)
+        SettingsStore(defaults: d).ampAddress = Self.stored
+        let cases: [SettingsStore.OverridingDomains] = [
+            .init(argument: ["ampModelSource": "detected"]),
+            .init(argument: ["ampModelID": "h590"]),
+            .init(argument: ["ampHost": "10.0.0.9"]),
+            .init(argument: ["ampPort": "50002"]),
+            .init(argument: ["ampName": "x"]),
+            .init(global: ["ampModelSource": "detected"]),
+            .init(registration: ["ampAddress": Self.stored.storedDictionary]),
+        ]
+        for overriding in cases {
+            let s = SettingsStore(defaults: d, overriding: overriding)
+            #expect(s.ampAddress == nil)
             #expect(s.streamerPolicySpec == nil)
-            s.ampAddress?.name = "x"
+            #expect(s.ampAddressOverridden)
         }
-        #expect(d.string(forKey: "ampModelSource") == "assumed")
+        #expect(SettingsStore(defaults: d, overriding: .init()).ampAddress == Self.stored)
+
         let d2 = makeDefaults()
-        SettingsStore(defaults: d2).ampAddress = AmpAddress(host: "10.0.0.1", modelID: "h590", modelSource: .detected)
-        withArguments(d2, ["ampHost": "10.0.0.9"]) {
-            let s = SettingsStore(defaults: d2)
-            #expect(s.ampAddress?.host == "10.0.0.9" && s.ampAddress?.modelSource == .assumed)
-            #expect(s.streamerPolicySpec == nil)
-        }
-        withArguments(d, ["ampModelID": "h590", "ampModelSource": "userChosen"]) {
-            #expect(SettingsStore(defaults: d).ampAddress?.modelSource == .userChosen)
-        }
+        d2.set("10.0.0.1", forKey: "ampHost")
+        d2.set(50001, forKey: "ampPort")
+        d2.set("h590", forKey: "ampModelID")
+        let s = SettingsStore(defaults: d2, overriding: .init(argument: ["ampModelSource": "detected"]))
+        #expect(s.ampAddress == nil)
+        #expect(d2.string(forKey: "ampHost") == "10.0.0.1")
+        #expect(d2.object(forKey: "ampAddress") == nil)
+        let migrated = SettingsStore(defaults: d2, overriding: .init())
+        #expect(migrated.ampAddress?.modelSource == .assumed)
+        #expect(migrated.ampAddress?.host == "10.0.0.1")
+    }
+
+    @Test func saveDuringOverrideIsNotPersisted() {
+        let d = makeDefaults()
+        SettingsStore(defaults: d).ampAddress = Self.stored
+        let before = d.dictionary(forKey: "ampAddress") as NSDictionary?
+        let argument: [String: Any] = ["ampAddress": ["host": "127.0.0.1", "modelID": "h390", "modelSource": "userChosen"] as [String: Any]]
+        let s = SettingsStore(defaults: d, overriding: .init(argument: argument))
+        s.ampAddress?.name = "x"
+        s.setModel("h590")
+        #expect(s.ampAddress?.modelSource == .userChosen)
+        s.ampAddress = AmpAddress(host: "10.0.0.7")
+        s.forgetAmp()
+        #expect(d.dictionary(forKey: "ampAddress") as NSDictionary? == before)
+        #expect(SettingsStore(defaults: d, overriding: .init()).ampAddress == Self.stored)
     }
 
     @Test func notSureLabelNamesTheKeptModel() {

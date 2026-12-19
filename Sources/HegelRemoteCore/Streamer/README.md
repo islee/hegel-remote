@@ -47,6 +47,7 @@ The media library (`MediaServers`, `LibraryBrowser`) is read-only: it sends only
   argument (`-streamerGuard ...`), the registration domain or the global domain makes it read as latched with the
   ceiling at the model's minimum, so no launch argument can raise the ceiling or clear the latch, and Settings refuses the ceiling edit and the clear
   in that state (`streamerPlaySettingsEditable`).
+- The amp address (and so the model id and its source, which decide the streamer policy) is one stored value: a launch argument supplies all of it or none, and no domain pairs its id or source with another's (`SettingsStore.loadAmpAddress`, #68).
 - `allowStreamerPlay` (experimental play on an unmeasured model) is session-only: never persisted, off at every launch.
 - An unknown model id is `.unmeasured`, never the H590 fallback; policy comes only from an exact model-id row, and an assumed model id (manual entry without a pick, discovery without a name match, an install from before #51) gets no streamer policy until the user picks the model.
 - Siri and Shortcuts intents hold no controller, so a volume change from an intent inside a watch window is read as

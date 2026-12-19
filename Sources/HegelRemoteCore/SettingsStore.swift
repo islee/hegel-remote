@@ -4,8 +4,10 @@
 //   custom buttons, user skins and media servers (a JSON list, decoded per element; URLs re-validated on load).
 //   Views bind to it; intents read it; tests give it an isolated suite.
 // Context: free-account signing (no App Groups), so plain UserDefaults is enough: intents run inside the app
-//   process. Scalars are stored under plain keys so launch arguments (`-lightSkinID silver`) override them, which
-//   the screenshot script relies on; collections are JSON blobs.
+//   process. Scalars stay under plain keys (launch arguments such as `-lightSkinID silver` override them); the amp
+//   address is one dictionary value that only the argument domain may supply, whole, else the run has no amp; while
+//   overridden, address edits are session-only; the scalar address keys of earlier builds are migrated once and
+//   removed (`loadAmpAddress`). Collections are JSON blobs.
 //   Input settings decode per element, so one unreadable entry costs that entry, not the list.
 //   The streamer play guard's state (volume ceiling, latch, last own stream) is one JSON blob read only when no
 //   overriding domain (launch arguments, registration, global) holds its key: there, and for an unreadable blob, it
@@ -24,7 +26,12 @@ public final class SettingsStore {
     public static let shared = SettingsStore()
 
     enum Key {
-        static let ampHost = "ampHost", ampPort = "ampPort", ampModelID = "ampModelID", ampModelSource = "ampModelSource", ampName = "ampName"
+        static let ampAddress = "ampAddress"
+        /// The scalar keys of builds before #68: read once, to migrate, then removed.
+        enum Legacy {
+            static let host = "ampHost", port = "ampPort", modelID = "ampModelID", modelSource = "ampModelSource", name = "ampName"
+            static let all = [host, port, modelID, modelSource, name]
+        }
         // `skinID` is the pre-pairing single-skin key; it is only read, once, to migrate.
         static let skinID = "skinID", volumeControl = "volumeControl"
         static let appearance = "appearance", lightSkinID = "lightSkinID", darkSkinID = "darkSkinID"
@@ -38,17 +45,39 @@ public final class SettingsStore {
         static let streamerGuard = "streamerGuard"
     }
 
+    /// The UserDefaults domains that override the app's own: launch arguments, registration, global. A seam so tests
+    /// never set the process-wide argument domain.
+    struct OverridingDomains {
+        var argument: [String: Any] = [:]
+        var registration: [String: Any] = [:]
+        var global: [String: Any] = [:]
+
+        static func live(_ defaults: UserDefaults) -> OverridingDomains {
+            OverridingDomains(argument: defaults.volatileDomain(forName: UserDefaults.argumentDomain),
+                              registration: defaults.volatileDomain(forName: UserDefaults.registrationDomain),
+                              global: defaults.persistentDomain(forName: UserDefaults.globalDomain) ?? [:])
+        }
+
+        func holdsAny(_ keys: [String]) -> Bool {
+            [argument, registration, global].contains { domain in keys.contains { domain[$0] != nil } }
+        }
+    }
+
     private let defaults: UserDefaults
 
     public var ampAddress: AmpAddress? {
         didSet {
-            defaults.set(ampAddress?.host, forKey: Key.ampHost)
-            defaults.set(ampAddress.map { Int($0.port) }, forKey: Key.ampPort)
-            defaults.set(ampAddress?.modelID, forKey: Key.ampModelID)
-            defaults.set(ampAddress?.modelSource.rawValue, forKey: Key.ampModelSource)
-            defaults.set(ampAddress?.name, forKey: Key.ampName)
+            guard !ampAddressOverridden else { return }
+            if let ampAddress {
+                defaults.set(ampAddress.storedDictionary, forKey: Key.ampAddress)
+            } else {
+                defaults.removeObject(forKey: Key.ampAddress)
+            }
         }
     }
+
+    /// True when a launch argument or another overriding domain decides the address for this run; edits are then session-only (#68).
+    let ampAddressOverridden: Bool
 
     public var appearance: AppearanceSetting {
         didSet { defaults.set(appearance.rawValue, forKey: Key.appearance) }
@@ -105,21 +134,13 @@ public final class SettingsStore {
 
     private let streamerGuardOverridden: Bool
 
-    public init(defaults: UserDefaults = .standard) {
+    public convenience init(defaults: UserDefaults = .standard) {
+        self.init(defaults: defaults, overriding: .live(defaults))
+    }
+
+    init(defaults: UserDefaults, overriding: OverridingDomains) {
         self.defaults = defaults
-        if let host = defaults.string(forKey: Key.ampHost), !host.isEmpty {
-            let port = defaults.integer(forKey: Key.ampPort)
-            ampAddress = AmpAddress(
-                host: host,
-                port: (1...65535).contains(port) ? UInt16(port) : AmpAddress.defaultPort,
-                modelID: defaults.string(forKey: Key.ampModelID) ?? AmpModel.h590.id,
-                modelSource: Self.ampAddressIsOverridden(defaults)
-                    ? .assumed
-                    : defaults.string(forKey: Key.ampModelSource).flatMap(ModelSource.init(rawValue:)) ?? .assumed,
-                name: defaults.string(forKey: Key.ampName))
-        } else {
-            ampAddress = nil
-        }
+        (ampAddress, ampAddressOverridden) = Self.loadAmpAddress(from: defaults, overriding: overriding)
         appearance = defaults.string(forKey: Key.appearance).flatMap(AppearanceSetting.init(rawValue:)) ?? .system
         skinPairing = Self.loadPairing(from: defaults)
         iconChoice = IconChoice(storageValue: defaults.string(forKey: Key.iconChoice))
@@ -131,8 +152,8 @@ public final class SettingsStore {
         userSkins = Self.load([Skin].self, key: Key.userSkins, from: defaults) ?? []
         mediaServers = Self.load([LossyElement<SavedMediaServer>].self, key: Key.mediaServers, from: defaults)?
             .compactMap(\.value).filter { PlaybackChoiceForm.httpURL($0.descriptionURL) == $0.descriptionURL } ?? []
-        streamerGuardOverridden = Self.streamerGuardIsOverridden(defaults)
-        streamerGuard = Self.loadStreamerGuard(from: defaults)
+        streamerGuardOverridden = overriding.holdsAny([Key.streamerGuard])
+        streamerGuard = Self.loadStreamerGuard(from: defaults, overridden: streamerGuardOverridden)
         if let id = defaults.string(forKey: Key.plexClientID) {
             plexClientID = id
         } else {
@@ -316,27 +337,40 @@ public final class SettingsStore {
     /// Absent: the defaults. Present but unreadable, or present in a domain that overrides the app's own (a launch
     /// argument, the registration domain, the global domain): latched with the ceiling at the model's minimum, so a bad
     /// or injected value can only switch streamer playback off, never raise the ceiling or clear the latch.
-    private static func loadStreamerGuard(from defaults: UserDefaults) -> StreamerGuardSettings {
+    private static func loadStreamerGuard(from defaults: UserDefaults, overridden: Bool) -> StreamerGuardSettings {
         let unreadable = StreamerGuardSettings(maxPlayVolume: 0, latch: .settingsUnreadable)
-        guard !streamerGuardIsOverridden(defaults) else { return unreadable }
+        guard !overridden else { return unreadable }
         guard defaults.object(forKey: Key.streamerGuard) != nil else { return StreamerGuardSettings() }
         return load(StreamerGuardSettings.self, key: Key.streamerGuard, from: defaults) ?? unreadable
     }
 
-    /// True when an overriding domain sets the host, port or model id without also setting the source: the stored
-    /// source then describes a different amp or model, so the pair reads as assumed (#51).
-    private static func ampAddressIsOverridden(_ defaults: UserDefaults) -> Bool {
-        let overriding = [UserDefaults.argumentDomain, UserDefaults.registrationDomain].map { defaults.volatileDomain(forName: $0) }
-            + [defaults.persistentDomain(forName: UserDefaults.globalDomain) ?? [:]]
-        return overriding.contains { domain in
-            [Key.ampHost, Key.ampPort, Key.ampModelID].contains { domain[$0] != nil } && domain[Key.ampModelSource] == nil
+    /// Which branch wins, in order: (1) the argument domain's `ampAddress` supplies the whole address, or nothing when
+    /// unreadable; (2) any other overriding domain naming `ampAddress` or a pre-#68 scalar key supplies nothing, so a stale
+    /// `-ampHost` recipe never reaches the stored amp and no id or source pairs with another domain's host; (3) the stored
+    /// dictionary, after dropping leftover scalar keys; (4) the legacy scalar keys, migrated as the #51 loader read them
+    /// (absent or unknown source: assumed), stored as the dictionary and removed. The flag is true for 1 and 2.
+    private static func loadAmpAddress(from d: UserDefaults, overriding o: OverridingDomains) -> (AmpAddress?, Bool) {
+        if let value = o.argument[Key.ampAddress] {
+            return ((value as? [String: Any]).flatMap(AmpAddress.init(storedDictionary:)), true)
         }
-    }
-
-    private static func streamerGuardIsOverridden(_ defaults: UserDefaults) -> Bool {
-        let overriding = [UserDefaults.argumentDomain, UserDefaults.registrationDomain].map { defaults.volatileDomain(forName: $0) }
-            + [defaults.persistentDomain(forName: UserDefaults.globalDomain) ?? [:]]
-        return overriding.contains(where: { $0[Key.streamerGuard] != nil })
+        if o.holdsAny([Key.ampAddress] + Key.Legacy.all) { return (nil, true) }
+        if d.object(forKey: Key.ampAddress) != nil {
+            Key.Legacy.all.forEach { d.removeObject(forKey: $0) }
+            return (d.dictionary(forKey: Key.ampAddress).flatMap(AmpAddress.init(storedDictionary:)), false)
+        }
+        var migrated: AmpAddress?
+        if let host = d.string(forKey: Key.Legacy.host), !host.isEmpty {
+            let port = d.integer(forKey: Key.Legacy.port)
+            migrated = AmpAddress(
+                host: host,
+                port: (1...65535).contains(port) ? UInt16(port) : AmpAddress.defaultPort,
+                modelID: d.string(forKey: Key.Legacy.modelID) ?? AmpModel.h590.id,
+                modelSource: d.string(forKey: Key.Legacy.modelSource).flatMap(ModelSource.init(rawValue:)) ?? .assumed,
+                name: d.string(forKey: Key.Legacy.name))
+        }
+        if let migrated { d.set(migrated.storedDictionary, forKey: Key.ampAddress) }
+        Key.Legacy.all.forEach { d.removeObject(forKey: $0) }
+        return (migrated, false)
     }
 
     private struct LossyElement<T: Decodable>: Decodable {
