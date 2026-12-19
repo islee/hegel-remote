@@ -4,7 +4,7 @@
 #
 # Usage: Docs/screenshots/make.sh [simulator name]      (default: iPhone 17)
 # Needs: xcodegen, a booted-able simulator, nothing else. Starts its own fakeamp on 127.0.0.1:50001 unless one is
-# already listening there. The app is launched with UserDefaults arguments (-skinID, -ampHost, ...) so each shot
+# already listening there. The app is launched with UserDefaults arguments (-skinID, -ampAddress, ...) so each shot
 # shows the wanted skin without touching the simulator's saved settings by hand.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
@@ -38,7 +38,7 @@ shoot() {
   local light="$1" dark="$2" control="$3" file="$4"; shift 4
   xcrun simctl terminate "$UDID" "$BUNDLE_ID" 2>/dev/null || true
   xcrun simctl launch "$UDID" "$BUNDLE_ID" -appearance system -lightSkinID "$light" -darkSkinID "$dark" \
-    -volumeControl "$control" -ampHost 127.0.0.1 -ampPort 50001 -ampModelID h590 "$@" >/dev/null
+    -volumeControl "$control" -ampAddress '{host=127.0.0.1;port=50001;modelID=h590;modelSource=userChosen;}' "$@" >/dev/null
   sleep 3
   xcrun simctl io "$UDID" screenshot "$OUT/$file" >/dev/null
   echo "wrote $OUT/$file"
