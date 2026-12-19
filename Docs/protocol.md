@@ -52,9 +52,32 @@ The H590 advertises `_raop._tcp` as `D8F710D3E204@H590` and `_airplay._tcp` as `
 matches the name against `AmpModel.aliases`, resolves an IPv4 address, then confirms by connecting to 50001 and getting a
 `-p.` reply. A name match alone never yields a result.
 
+## The amp's UPnP renderer and its volume [L 2026-12-19]
+Measured on one H590 (menu firmware p5123.32.1; `/info` firmwareRevision p5123, build date 2022-12-13, sourceVersion
+366.0; Max Vol 100, max startup volume 50 as set on the test unit). Only that firmware was seen.
+- `SetVolume(n)` moved the amp to n within ~50 ms, before the SOAP reply (one sample, 15 to 12): the H590 row is
+  `followsAtSet`, offset 0.
+- With UPnP volume equal to the IP volume, `SetAVTransportURI` and `Play` left the amp's volume unchanged for 30 s;
+  the transport was PLAYING ~60 ms after the Play reply.
+- An AirPlay volume step moves the amp but not the renderer's UPnP volume (how UPnP and IP volume come apart).
+- Switching to input 12 and back with UPnP volume different from IP volume moved nothing.
+- `statusFlags` bit 0x800 means an AirPlay session is connected (playing or paused); it cleared within 2 s of the
+  disconnect.
+- The renderer answers in standby and within ~0.6 s of an IP power-on; an input broadcast followed ~5 s later.
+- `SetNextAVTransportURI` returns UPnP error 401.
+- A playlist (M3U, or a DIDL-Lite container) is fetched once and `Play` returns error 501.
+- MP3 and AAC+ radio streams play; `GetPositionInfo` and `GetMediaInfo` report no stream (ICY) title.
+- A radio URL's host name is reported back as an IP address in `CurrentURI`.
+
+**Not measured**: Play with UPnP volume different from IP volume; the delay of a Play-time move; whether `SetVolume`
+unmutes; commands sent in standby; any other firmware. `followsAtSet` records what `SetVolume` does; it does not say
+Play is inert (followsAtPlay is not excluded), so the play guard syncs before every Play whatever the value.
+
 ## Not verified
 - The exact reply to a `-r.<n>` set (FakeAmp echoes it; the real amp was only queried read-only, and the keepalive
   was never sent to it during development except by the unit-test fake).
 - Behaviour of H95/H120/H190/H390 (tables from the sheet only).
+- The streamer volume scope above: one downward `SetVolume` sample; Play with UPnP volume different from IP volume, the
+  delay of a Play-time move, unmute by `SetVolume`, commands sent in standby and any other firmware are not measured.
 - The Linux build of `HegelProtocol` was verified in `swift:6.1` Docker (build + its 15 tests); HegelClient,
   HegelDiscovery and hegelctl are Apple-only (Network.framework) and are not declared on Linux.
