@@ -9,7 +9,8 @@
 //   and `rendererModelNames`, which the play guard requires of the renderer at every start.
 // Context: every Hegel IP-control sheet in our sources exposes the same five commands (p/i/v/m/r), so all
 //   models get the same controls; only the H590 was verified against a live amp. The others are listed as
-//   "untested" so the picker can show them, and the UI says so.
+//   "untested" so the picker can show them, and the UI says so. The streamer row's `playVolume` is measured per model
+//   (H590: `followsAtSet`, Docs/protocol.md).
 // Dependencies: HegelProtocol (AmpModel), PlaybackTarget.
 import Foundation
 import HegelProtocol
@@ -28,6 +29,11 @@ public enum SupportLevel: String, Sendable, Codable {
 /// What a Play on the amp's renderer does to the amp's volume (measured per model at the sitting, WS9). The play guard
 /// syncs before every Play whatever the value; the value only gates whether it may run: `.unsafe` never, `.unmeasured`
 /// only while the user switched experimental streamer playback on for this session.
+/// - `inert`: UPnP volume never moves the amp.
+/// - `followsAtPlay`: Play sets the amp to the UPnP volume.
+/// - `followsAtSet`: a UPnP `SetVolume(n)` sets the amp to n at once (offset 0; a measured offset other than 0 is
+///   `.unsafe`), which does not exclude a move at Play.
+/// - `unsafe`: never play.
 public enum UPnPVolumeBehaviour: String, Sendable, Codable, CaseIterable {
     case unmeasured, inert, followsAtPlay, followsAtSet, unsafe
 }
@@ -104,12 +110,17 @@ public struct ModelCapabilities: Hashable, Sendable {
     static let allControls: Set<AmpControl> = Set(AmpControl.allCases)
 
     /// The table. Order = the order the model picker shows.
+    ///
+    /// H590 streamer: measured [L 2026-12-19] on firmware p5123.32.1 / sourceVersion 366.0 (see Docs/protocol.md): one
+    /// downward SetVolume sample (15 to 12, the amp moved before the SOAP reply). Not measured: an upward SetVolume, Play
+    /// with U ≠ I, the delay of a Play-time move, unmute by SetVolume, commands in standby, any other firmware.
     public static let all: [ModelCapabilities] = [
         ModelCapabilities(
             modelID: AmpModel.h590.id, controls: allControls, volumeRange: 0...100, support: .verified,
-            notes: "Verified live (2026-11). Inputs 1-12; 12 = Network. Volume is 0-100 %; the amp may round when a max-volume limit is set.",
+            notes: "Verified live (2026-11). Inputs 1-12; 12 = Network. Volume is 0-100 %; the amp may round when a max-volume limit is set. Streamer volume measured on firmware p5123.32.1 (2026-12).",
             streamer: StreamerSpec(
                 input: 12, descriptionPort: 38400, descriptionPath: "/description.xml", airPlayInfoPort: 7000,
+                playVolume: .followsAtSet,
                 sinkProtocolInfo: [
                     "http-get:*:audio/flac:*", "http-get:*:audio/x-flac:*", "http-get:*:audio/wav:*", "http-get:*:audio/x-wav:*",
                     "http-get:*:audio/L16;rate=44100;channels=1:*", "http-get:*:audio/L16;rate=44100;channels=2:*",

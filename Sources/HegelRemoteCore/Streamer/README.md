@@ -44,13 +44,14 @@ The media library (`MediaServers`, `LibraryBrowser`) is read-only: it sends only
 ## Gotchas
 - Nothing in `App/` calls `startStreamerPlay` yet (it is internal; WS6a adds the first caller). Settings' "Streamer
   playback" section (#54) edits the ceiling, shows the latch reason with a confirmed re-enable, and holds the session
-  switch where the model is `.unmeasured`; its conditions come from `SettingsStore.streamerPlayMode` (exact model row).
+  switch only for an `.unmeasured` row (none ships since WS9); its conditions come from `SettingsStore.streamerPlayMode` (exact model row).
   Until then no app path sends a renderer write; the guard is tested against `FakeRenderer` only.
 - The guard state is read from UserDefaults only when no overriding domain holds the `streamerGuard` key. A launch
   argument (`-streamerGuard ...`), the registration domain or the global domain makes it read as latched with the
   ceiling at the model's minimum, so no launch argument can raise the ceiling or clear the latch, and Settings refuses the ceiling edit and the clear
   in that state (`streamerPlaySettingsEditable`).
 - The amp address (and so the model id and its source, which decide the streamer policy) is one stored value: a launch argument supplies all of it or none, and no domain pairs its id or source with another's (`SettingsStore.loadAmpAddress`, #68).
+- Under `followsAtSet` the guard's pre-Play sync is an amp volume write whose value is a volume read earlier in the start, so a knob-down in that gap can be pushed back up (the guard then restores and latches); no app caller may ship until the sync sends a fresh lower value. `followsAtSet` does not mean Play is inert.
 - `allowStreamerPlay` (experimental play on an unmeasured model) is session-only: never persisted, off at every launch.
 - An unknown model id is `.unmeasured`, never the H590 fallback; policy comes only from an exact model-id row, and an assumed model id (manual entry without a pick, discovery without a name match, an install from before #51) gets no streamer policy until the user picks the model.
 - Siri and Shortcuts intents hold no controller, so a volume change from an intent inside a watch window is read as

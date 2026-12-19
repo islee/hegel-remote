@@ -26,7 +26,7 @@ A network stream to the amp is silent unless input 12 is selected, so whatever s
 
 | Source | How a sender finds it | Endpoint [L 2026-12-17] | Notes |
 |---|---|---|---|
-| AirPlay 2 | Bonjour `_airplay._tcp` "H590", `_raop._tcp` "000000000000@H590" | TCP 7000 | The sender holds the queue and the controls |
+| AirPlay 2 | Bonjour `_airplay._tcp` "H590", `_raop._tcp` "<id>@H590" | TCP 7000 | The sender holds the queue and the controls |
 | UPnP / DLNA renderer | SSDP (answered 2026-11-16 [L]; answered neither multicast nor unicast search on 2026-12-17 [L]) | HTTP 38400, `/description.xml` | DLNA DMR-1.50, MediaRenderer:1. The controller pushes a URL and the amp fetches it; description `manufacturer` Hegel, `modelName` H590 (checked at every app start, #67) [L 2026-12-17] |
 | Spotify Connect | Bonjour `_spotify-connect._tcp` "H590" | HTTP 9095, `/zc/0` | Spotify app only; Web API control needs Premium [R] |
 | Roon Ready | Roon's own discovery | not probed | Listed by Hegel [R]; no `_roon._tcp` record (Roon does not use Bonjour, so absence proves nothing) |
@@ -52,12 +52,13 @@ A DLNA media server on the LAN [L 2026-12-17]: Plex Media Server's DLNA server (
 ### 3.2 UPnP control, HTTP 38400 [L 2026-12-17]
 - AVTransport: `SetAVTransportURI`, `Play`, `Pause`, `Stop`, `Seek`, `Next`, `Previous`, `SetPlayMode` (NORMAL,
   SHUFFLE, REPEAT_ONE, REPEAT_TRACK, REPEAT_ALL), `GetMediaInfo`, `GetTransportInfo`, `GetPositionInfo`,
-  `GetDeviceCapabilities`, `GetTransportSettings`, `GetCurrentTransportActions`. **No `SetNextAVTransportURI`**: the amp
+  `GetDeviceCapabilities`, `GetTransportSettings`, `GetCurrentTransportActions`. **No `SetNextAVTransportURI`** (401 when sent [L 2026-12-19]): the amp
   holds one track, so the controller must start each next track itself, and gapless needs one continuous stream.
   The state variables include `NumberOfTracks`, `CurrentTrack` and `NextAVTransportURI`, and the play modes include
   `REPEAT_ALL`: what a renderer needs to play a multi-track URI (a playlist URL or a DIDL-Lite container) by itself,
-  with `Next` / `Previous` moving within it [L 2026-12-17, state variable list]. Whether the H590 accepts one is not
-  tested; `GetProtocolInfo` lists no playlist type. With a single-track URI, `Next` / `Previous` have nothing to act on.
+  with `Next` / `Previous` moving within it [L 2026-12-17, state variable list]. The H590 does not accept one: for an M3U URL, and for a
+  DIDL-Lite document of three `<item>`s (not a `<container>`) fetched by URL, `SetAVTransportURI` returned 200, the amp
+  fetched the file once and `Play` returned 501 [L 2026-12-19]; `GetProtocolInfo` lists no playlist type. With a single-track URI, `Next` / `Previous` have nothing to act on.
 - RenderingControl: `GetVolume`, `SetVolume` (0-100), `GetMute`, `SetMute`, `ListPresets`, `SelectPreset`.
 - ConnectionManager: `GetProtocolInfo`, `GetCurrentConnectionIDs`, `GetCurrentConnectionInfo`.
 - Eventing: each service has an `eventSub` URL (GENA). The controller must run an HTTP server to receive events.
@@ -68,15 +69,18 @@ A DLNA media server on the LAN [L 2026-12-17]: Plex Media Server's DLNA server (
   [L 2026-12-07]. IP control is the only volume control hegel-remote uses. UPnP `SetVolume` is sent in one place
   only: the play guard's sync before an app-issued `Play` (`Sources/HegelRemoteCore/Streamer/PlayGuard.swift`), which
   sets the renderer to the amp's freshly read IP volume, reads it back, and watches the amp's IP volume afterwards.
-  Whether `Play` (or `SetVolume`, or selecting input 12) moves the amp to the UPnP volume is unmeasured; the H590's
-  streamer row is `.unmeasured` until the sitting. The app never sends `SetMute`, `Seek`, `Next`, `Previous` or
+  One downward `SetVolume` (15 to 12) moved the amp before the SOAP reply, on firmware p5123.32.1 [L 2026-12-19]; the
+  H590 row is `followsAtSet`. Not measured: an upward `SetVolume`, Play with UPnP volume different from IP volume, the
+  delay of a Play-time move, unmute by `SetVolume`, commands in standby, any other firmware (`Docs/protocol.md`). The
+  app never sends `SetMute`, `Seek`, `Next`, `Previous` or
   `SetPlayMode`, and `Stop` only on a stream it started.
 - Answers while the amp is in standby [L 2026-11-16]. Starting a stream does not select input 12 or power on by itself
   (send those over IP control first).
 
 ### 3.3 AirPlay info, HTTP 7000 `/info` (read only)
 - Name, model, `sourceVersion` 366.0, `statusFlags` [L 2026-12-17]. **Bit 0x800 was set while an AirPlay session
-  played (0x804) and clear after it stopped (0x4)** [L 2026-12-17, one on/off pair]. The unofficial spec names that
+  played (0x804) and clear after it stopped (0x4)** [L 2026-12-17, one on/off pair]; it means an AirPlay session is
+  connected, set while paused too [L 2026-12-19]. The unofficial spec names that
   bit "DeviceSupportsRelay" [R], so treat it as an observed hint that a firmware update could change. The Bonjour
   `_raop` record's `sf=` field carries the same value.
 - No track info, no sender identity.
@@ -111,15 +115,13 @@ has power, input, volume and mute over IP control.
 ## 5. Not possible over the network
 - Transport or track info over IP control (3.1).
 - Track info for AirPlay or Spotify Connect from the amp (3.2-3.4).
-- Queuing the next track on the amp (no `SetNextAVTransportURI`).
+- Queuing the next track on the amp (no `SetNextAVTransportURI`), or handing it an amp-held playlist (501).
 - DAC-Loop, max/startup volume, sleep timer, home-theatre mode (3.6).
 - Chromecast, TIDAL Connect, Qobuz Connect (section 2).
 
 ## 6. Open (cheap probes, not yet run)
-- Does `GetPositionInfo` surface a radio stream's ICY title? Does the amp play an HLS URL or a `.pls` / `.m3u` link?
-- Does `SetAVTransportURI` accept a playlist (`.m3u` URL or a DIDL-Lite container), so that `NumberOfTracks` > 1 and
-  the amp advances by itself? Do `Next` / `Previous` / `SetPlayMode` then act on it?
+- Does the amp play an HLS URL or a `.pls` link? (Answered: no ICY title via `GetPositionInfo` / `GetMediaInfo`, only the
+  pushed DIDL title [L 2026-12-19].)
 - Highest FLAC sample rate accepted over UPnP.
-- Is `activeUser` (3.4) set during a Spotify session; is bit 0x800 (3.3) set while AirPlay is paused, and from a Mac
-  sender?
+- Is `activeUser` (3.4) set during a Spotify session; is bit 0x800 (3.3) set from a Mac sender?
 - Is Roon Ready reachable from a Roon core on this LAN?

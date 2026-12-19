@@ -160,10 +160,10 @@ sequence.
 A Play on the amp's own renderer may set the amp to a stale UPnP volume (38 vs 25 observed), so every app-issued Play
 (push, resume, advance) runs one sequence in one actor, `PlayGuard` (owned by `AmpController`, one per process):
 
-1. Refused before any write: latched, model `.unsafe`, model `.unmeasured` without the session switch, or no streamer
+1. Refused before any write: latched, model `.unsafe`, model `.unmeasured` without the session switch (no shipped row after WS9; the H590 is `followsAtSet`), or no streamer
    input. Policy comes only from an exact model-id row of a detected or chosen model (an unknown id is `.unmeasured`, never the H590 fallback; an assumed one is refused `.modelAssumed` before the guard).
 2. Its own short IP session (`AmpSession`, never the controller's socket); no reply within `freshRead`: refused.
-3. `-p.?`; in standby: `-p.1`, read back, refused `.ampStarting` (press Play again). `.advance` never powers on or
+3. `-p.?`; in standby: `-p.1`, read back, refused `.ampStarting` (press Play again). From standby the guard powers the amp on before the renderer identity check below, so a different Hegel at the stored address is powered on and then refused. `.advance` never powers on or
    switches input: it is refused unless the amp is on and on the streamer input. Then the renderer's description is
    fetched afresh and its `modelName` must be one of the model row's `rendererModelNames` (the H590 reports `H590`);
    otherwise, or with no answer, refused `.rendererUnconfirmed` before any input switch or renderer write; the writes

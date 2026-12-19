@@ -108,8 +108,8 @@ public struct PlayPolicy: Equatable, Sendable {
     }
 }
 
-/// The guard's clocks. `postPlayingWatch` must exceed the module's real move lag plus `pollInterval` (the sitting
-/// measures the lag; a later move is not detectable by design).
+/// The guard's clocks. `postPlayingWatch` (5 s) is a design value, unvalidated: the sitting did not measure a Play-time
+/// move lag, and a move later than the watch is not detectable by design.
 public struct PlayTiming: Equatable, Sendable {
     public var freshRead: Duration
     public var playingCap: Duration

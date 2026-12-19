@@ -375,7 +375,9 @@ import Testing
             rig.settings.streamerPlayLatch = .volumeUp
             #expect(await rig.start() == .refused(.latched))
             rig.settings.streamerPlayLatch = nil
-            #expect(await rig.start(allow: false) == .refused(.unmeasured))
+            var unmeasured = rig.settings.streamerPlayPolicy(allowUnmeasured: false)
+            unmeasured.behaviour = .unmeasured
+            #expect(await rig.start(policy: unmeasured) == .refused(.unmeasured))
             var unsafe = rig.settings.streamerPlayPolicy(allowUnmeasured: true)
             unsafe.behaviour = .unsafe
             #expect(await rig.start(policy: unsafe) == .refused(.unsafe))
@@ -390,10 +392,29 @@ import Testing
             rig.defaults.set(true, forKey: "allowStreamerPlay")
             let controller = AmpController(settings: SettingsStore(defaults: rig.defaults))
             #expect(controller.allowStreamerPlay == false)
-            #expect(await rig.start(allow: controller.allowStreamerPlay) == .refused(.unmeasured))
-            #expect(await controller.startStreamerPlay(.push(uri: Self.own, metadata: "")) == .refused(.unmeasured))
+            var unmeasured = rig.settings.streamerPlayPolicy(allowUnmeasured: controller.allowStreamerPlay)
+            unmeasured.behaviour = .unmeasured
+            #expect(await rig.start(policy: unmeasured) == .refused(.unmeasured))
+            controller.settings.ampAddress = AmpAddress(host: "127.0.0.1", port: rig.amp.port)
+            #expect(await controller.startStreamerPlay(.push(uri: Self.own, metadata: "")) == .refused(.modelAssumed))
             #expect(rig.writes.isEmpty)
             #expect(rig.events.entries.isEmpty)
+        }
+    }
+
+    @Test func h590RowIsMeasuredFollowsAtSet() async throws {
+        #expect(ModelCapabilities.exactMatch("h590")?.streamer?.playVolume == .followsAtSet)
+        try await withRig(declaredWrites: Self.pushWrites, { o in o.volumeMode = .followsAtSet }) { rig in
+            rig.prepare(volume: 15)
+            #expect(rig.settings.streamerPlayMode == .measured)
+            #expect(rig.settings.streamerPlayMode.showsSessionSwitch == false)
+            #expect(rig.controller.allowStreamerPlay == false)
+            let policy = rig.settings.streamerPlayPolicy(allowUnmeasured: false)
+            #expect(policy.behaviour == .followsAtSet)
+            #expect(await rig.start(allow: false) == .played)
+            #expect(rig.writes == [Self.sv(15), Self.setURI(), Self.play])
+            #expect(rig.amp.snapshot.volume == 15)
+            #expect(rig.ampSets.isEmpty)
         }
     }
 
