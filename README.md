@@ -25,7 +25,8 @@ plus Siri / Shortcuts. Built around the H590.
   body contains "soapaction" (see `EgressPolicy`).
 - Streamer play guard (Core only; no Play button uses it yet): every Play the app sends to the amp's own streamer first
   syncs the streamer's volume to the amp's, reads both back, and watches the amp for a jump afterwards (restore, stop,
-  latch). Experimental and off at every launch; refused above the streamer volume limit (default 70). See
+  latch). Experimental and off at every launch; refused above the streamer volume limit (default 70); Settings shows the limit,
+  the reason for a latch with a re-enable button, and the session-only switch. See
   `Docs/architecture.md` "Streamer play guard".
 - Library (read-only): add a DLNA media server by host (Plex's DLNA server is found by host) or by its full
   description URL, then browse its containers a page at a time (a window on the Mac, a sheet on iOS). Tracks show
