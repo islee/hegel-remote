@@ -1,7 +1,7 @@
 // SetupView.swift: find the amp (Bonjour) or type its address, pick the model, remember it.
 //
 // Purpose: first-run screen and the "change amplifier" screen. Discovery fills the model from the Bonjour name
-//   (`D8F710D3E204@H590`); a manual entry is assumed (H590 controls) until a model is picked.
+//   (`<id>@H590`); a manual entry is assumed (H590 controls) until a model is picked.
 // Context: discovery only yields amps that answered a read-only status query on port 50001.
 // Dependencies: SwiftUI, HegelDiscovery, Core.
 import HegelRemoteCore

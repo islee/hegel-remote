@@ -112,8 +112,8 @@ public struct ModelCapabilities: Hashable, Sendable {
     /// The table. Order = the order the model picker shows.
     ///
     /// H590 streamer: measured [L 2026-12-19] on firmware p5123.32.1 / sourceVersion 366.0 (see Docs/protocol.md): one
-    /// downward SetVolume sample; Play with U ≠ I, the move delay, unmute by SetVolume and commands in standby were not
-    /// measured.
+    /// downward SetVolume sample (15 to 12, the amp moved before the SOAP reply). Not measured: an upward SetVolume, Play
+    /// with U ≠ I, the delay of a Play-time move, unmute by SetVolume, commands in standby, any other firmware.
     public static let all: [ModelCapabilities] = [
         ModelCapabilities(
             modelID: AmpModel.h590.id, controls: allControls, volumeRange: 0...100, support: .verified,

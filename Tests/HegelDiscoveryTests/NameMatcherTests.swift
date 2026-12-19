@@ -4,7 +4,7 @@ import Testing
 
 @Suite struct NameMatcherTests {
     @Test func matchesAdvertisedNames() {
-        #expect(HegelNameMatcher.model(forServiceName: "D8F710D3E204@H590") == .h590)
+        #expect(HegelNameMatcher.model(forServiceName: "000000000000@H590") == .h590)
         #expect(HegelNameMatcher.model(forServiceName: "H590") == .h590)
         #expect(HegelNameMatcher.model(forServiceName: "Living Room H390") == .h390)
         #expect(HegelNameMatcher.model(forServiceName: "h120") == .h120)

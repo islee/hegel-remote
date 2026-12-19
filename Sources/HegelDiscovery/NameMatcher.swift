@@ -1,7 +1,7 @@
 // NameMatcher.swift: pure matcher from a Bonjour service name to an AmpModel.
 //
 // Purpose: decide whether an advertised `_raop` / `_airplay` service might be a Hegel amp.
-// Context: the H590 advertises `_raop` as `D8F710D3E204@H590` and `_airplay` as `H590`. A match only makes
+// Context: the H590 advertises `_raop` as `<id>@H590` and `_airplay` as `H590`. A match only makes
 //   a candidate; discovery still confirms by talking to port 50001.
 // Dependencies: HegelProtocol (the model table), Foundation (diacritic folding).
 import Foundation
