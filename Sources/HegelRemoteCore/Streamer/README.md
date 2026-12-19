@@ -39,12 +39,14 @@ The media library (`MediaServers`, `LibraryBrowser`) is read-only: it sends only
 - `scripts/streamer-gates.sh`: the static gate that allowlists `RendererTransport.swift` and checks the tokens.
 
 ## Gotchas
-- Nothing in `App/` calls `startStreamerPlay` yet; the first caller (a Play button) needs the Settings controls in
-  issue #54 first. Until then
-  no app path sends a renderer write; the guard is tested against `FakeRenderer` only.
+- Nothing in `App/` calls `startStreamerPlay` yet (it is internal; WS6a adds the first caller). Settings' "Streamer
+  playback" section (#54) edits the ceiling, shows the latch reason with a confirmed re-enable, and holds the session
+  switch where the model is `.unmeasured`; its conditions come from `SettingsStore.streamerPlayMode` (exact model row).
+  Until then no app path sends a renderer write; the guard is tested against `FakeRenderer` only.
 - The guard state is read from UserDefaults only when no overriding domain holds the `streamerGuard` key. A launch
   argument (`-streamerGuard ...`), the registration domain or the global domain makes it read as latched with the
-  ceiling at the model's minimum, so no launch argument can raise the ceiling or clear the latch.
+  ceiling at the model's minimum, so no launch argument can raise the ceiling or clear the latch, and Settings refuses the ceiling edit and the clear
+  in that state (`streamerPlaySettingsEditable`).
 - `allowStreamerPlay` (experimental play on an unmeasured model) is session-only: never persisted, off at every launch.
 - An unknown model id is `.unmeasured`, never the H590 fallback; policy comes only from an exact model-id row.
 - Siri and Shortcuts intents hold no controller, so a volume change from an intent inside a watch window is read as

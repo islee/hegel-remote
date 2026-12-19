@@ -60,6 +60,8 @@ argument can raise the ceiling or clear the latch: the value is ignored when a l
 or global domain) holds the key, and that case or an unreadable value reads as latched with the ceiling at the model's
 minimum. The experimental
 `allowStreamerPlay` switch is not stored: it lives in `AmpController` memory and is off at every launch.
+Settings edits the ceiling within the model's volume range and clears the latch only by a confirmed tap, both refused
+while an overriding domain holds the value; which controls show comes from `streamerPlayMode` (exact model row).
 
 ### Appearance, skin pairing, icon choice
 (`Appearance.swift`, `IconChoice.swift`, pure Core logic with tests.)
