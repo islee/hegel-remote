@@ -52,7 +52,7 @@ connection events to `phase`.
 ### SettingsStore (`Sources/HegelRemoteCore/SettingsStore.swift`)
 All persistence, UserDefaults-backed (free-account signing: no App Groups needed because intents run in the app
 process). Scalars under plain keys (so `-lightSkinID silver` launch arguments override them, which the screenshot
-script uses); collections as JSON. Holds: `AmpAddress` (host, port, model id, name), `appearance`, the skin
+script uses); collections as JSON. Holds: `AmpAddress` (host, port, model id, name; `ampModelSource` records whether the id was detected, chosen or assumed, and an absent key reads as assumed), `appearance`, the skin
 pairing (`lightSkinID`, `darkSkinID`), `iconChoice`, `iconFollowsModel`, `volumeControlOverride`,
 `[InputSetting]`, `[CustomButton]`, `[Skin]` user skins, the Plex client id, and the streamer play guard's state
 (`maxStreamerPlayVolume`, default 70; `streamerPlayLatch`; `lastOwnStreamURI`) as one JSON value, so no launch
@@ -157,7 +157,7 @@ A Play on the amp's own renderer may set the amp to a stale UPnP volume (38 vs 2
 (push, resume, advance) runs one sequence in one actor, `PlayGuard` (owned by `AmpController`, one per process):
 
 1. Refused before any write: latched, model `.unsafe`, model `.unmeasured` without the session switch, or no streamer
-   input. Policy comes only from an exact model-id row (an unknown id is `.unmeasured`, never the H590 fallback).
+   input. Policy comes only from an exact model-id row of a detected or chosen model (an unknown id is `.unmeasured`, never the H590 fallback; an assumed one is refused `.modelAssumed` before the guard).
 2. Its own short IP session (`AmpSession`, never the controller's socket); no reply within `freshRead`: refused.
 3. `-p.?`; in standby: `-p.1`, read back, refused `.ampStarting` (press Play again). `.advance` never powers on or
    switches input: it is refused unless the amp is on and on the streamer input.

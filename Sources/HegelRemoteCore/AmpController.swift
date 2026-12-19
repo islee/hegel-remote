@@ -336,11 +336,12 @@ public final class AmpController {
     // MARK: Streamer play guard
 
     /// Runs one app-issued Play on the amp's own streamer through the guard (push, resume or advance). The renderer and
-    /// its input come from the exact model row only; there is no other path to a renderer write.
+    /// its input come from `SettingsStore.streamerPolicySpec` (the exact row, not for an assumed model); there is no other path to a renderer write.
     func startStreamerPlay(_ request: PlayRequest) async -> PlayOutcome {
         let policy = settings.streamerPlayPolicy(allowUnmeasured: allowStreamerPlay)
-        guard let address = settings.ampAddress,
-              let streamer = ModelCapabilities.exactMatch(address.modelID)?.streamer,
+        guard let address = settings.ampAddress else { return .refused(.noStreamer) }
+        guard address.modelSource != .assumed else { return .refused(.modelAssumed) }
+        guard let streamer = settings.streamerPolicySpec,
               case .ampStreamer(let description, _) = streamer.target(ampHost: address.host),
               let url = URL(string: description) else { return .refused(.noStreamer) }
         let transport: RendererTransport

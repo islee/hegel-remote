@@ -29,16 +29,86 @@ extension PlayGuardTests {
         let settings = SettingsStore(defaults: d)
         #expect(settings.streamerPlayMode == .noStreamer)
         #expect(settings.showsStreamerPlaySettings == false)
-        settings.ampAddress = AmpAddress(host: "127.0.0.1", modelID: AmpModel.h590.id)
+        settings.ampAddress = AmpAddress(host: "127.0.0.1", modelID: AmpModel.h590.id, modelSource: .userChosen)
         #expect(settings.streamerPlayMode == StreamerPlayMode(ModelCapabilities.exactMatch(AmpModel.h590.id)?.streamer))
         #expect(settings.streamerPlayMode != .noStreamer)
         #expect(settings.showsStreamerPlaySettings == true)
-        settings.ampAddress = AmpAddress(host: "127.0.0.1", modelID: "not-a-model")
+        settings.ampAddress = AmpAddress(host: "127.0.0.1", modelID: "not-a-model", modelSource: .userChosen)
         #expect(settings.capabilities.modelID == AmpModel.h590.id)
         #expect(settings.streamerPlayMode == .noStreamer)
         #expect(settings.showsStreamerPlaySettings == false)
-        settings.ampAddress = AmpAddress(host: "127.0.0.1", modelID: AmpModel.h390.id)
+        settings.ampAddress = AmpAddress(host: "127.0.0.1", modelID: AmpModel.h390.id, modelSource: .userChosen)
         #expect(settings.streamerPlayMode == .noStreamer)
+    }
+
+    @Test func modelSourceIsRecordedAndDefaultsToAssumed() {
+        #expect(AmpAddress.parse("10.0.0.2")?.modelSource == .assumed)
+        let detected = AmpAddress(host: "h", port: 1, detected: .h390)
+        #expect(detected.modelID == AmpModel.h390.id && detected.modelSource == .detected)
+        let unknown = AmpAddress(host: "h", port: 1, detected: nil)
+        #expect(unknown.modelID == AmpModel.h590.id && unknown.modelSource == .assumed)
+        let d = makeDefaults()
+        let settings = SettingsStore(defaults: d)
+        settings.ampAddress = AmpAddress(host: "127.0.0.1", modelID: AmpModel.h390.id, modelSource: .userChosen)
+        #expect(SettingsStore(defaults: d).ampAddress?.modelSource == .userChosen)
+        d.removeObject(forKey: "ampModelSource")
+        #expect(SettingsStore(defaults: d).ampAddress?.modelSource == .assumed)
+        settings.setModel("h390")
+        #expect(settings.ampAddress?.modelSource == .userChosen)
+        #expect(SettingsStore(defaults: d).ampAddress?.modelSource == .userChosen)
+        #expect(settings.chosenModelID == "h390")
+        #expect(settings.modelSourceNote == nil)
+        settings.setModel(nil)
+        #expect(settings.ampAddress?.modelSource == .assumed)
+        #expect(settings.ampAddress?.modelID == "h390")
+        #expect(settings.chosenModelID == nil)
+        #expect(settings.modelSourceNote != nil)
+    }
+
+    private func withArguments(_ d: UserDefaults, _ values: [String: Any], _ body: () -> Void) {
+        let saved = d.volatileDomain(forName: UserDefaults.argumentDomain)
+        d.setVolatileDomain(saved.merging(values) { $1 }, forName: UserDefaults.argumentDomain)
+        defer { d.setVolatileDomain(saved, forName: UserDefaults.argumentDomain) }
+        body()
+    }
+
+    @Test func overridingArgumentDemotesAStoredModelSource() {
+        let d = makeDefaults()
+        SettingsStore(defaults: d).ampAddress = AmpAddress(host: "127.0.0.1", modelID: AmpModel.h390.id, modelSource: .userChosen)
+        withArguments(d, ["ampModelID": "h590"]) {
+            let s = SettingsStore(defaults: d)
+            #expect(s.ampAddress?.modelID == "h590" && s.ampAddress?.modelSource == .assumed)
+            #expect(s.streamerPolicySpec == nil)
+            s.ampAddress?.name = "x"
+        }
+        #expect(d.string(forKey: "ampModelSource") == "assumed")
+        let d2 = makeDefaults()
+        SettingsStore(defaults: d2).ampAddress = AmpAddress(host: "10.0.0.1", modelID: "h590", modelSource: .detected)
+        withArguments(d2, ["ampHost": "10.0.0.9"]) {
+            let s = SettingsStore(defaults: d2)
+            #expect(s.ampAddress?.host == "10.0.0.9" && s.ampAddress?.modelSource == .assumed)
+            #expect(s.streamerPolicySpec == nil)
+        }
+        withArguments(d, ["ampModelID": "h590", "ampModelSource": "userChosen"]) {
+            #expect(SettingsStore(defaults: d).ampAddress?.modelSource == .userChosen)
+        }
+    }
+
+    @Test func notSureLabelNamesTheKeptModel() {
+        let settings = SettingsStore(defaults: makeDefaults())
+        #expect(settings.notSureModelLabel == "Not sure (H590 controls)")
+        settings.ampAddress = AmpAddress(host: "h", modelID: AmpModel.h390.id, modelSource: .assumed)
+        #expect(settings.notSureModelLabel == "Not sure (\(AmpModel.h390.displayName) controls)")
+        #expect(SettingsStore.notSureModelLabel() == "Not sure (H590 controls)")
+    }
+
+    @Test func assumedModelHasNoStreamerMode() {
+        let settings = SettingsStore(defaults: makeDefaults())
+        settings.ampAddress = AmpAddress(host: "127.0.0.1")
+        #expect(settings.streamerPlayMode == .noStreamer)
+        #expect(settings.showsStreamerPlaySettings == false)
+        settings.setModel("h590")
+        #expect(settings.streamerPlayMode == StreamerPlayMode(ModelCapabilities.exactMatch("h590")?.streamer))
     }
 
     @Test func ceilingRangeIsTheModelVolumeRange() {

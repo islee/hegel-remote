@@ -1,7 +1,7 @@
 // SetupView.swift: find the amp (Bonjour) or type its address, pick the model, remember it.
 //
 // Purpose: first-run screen and the "change amplifier" screen. Discovery fills the model from the Bonjour name
-//   (`000000000000@H590`); a manual entry defaults to H590 and the picker lists the other models as untested.
+//   (`000000000000@H590`); a manual entry is assumed (H590 controls) until a model is picked.
 // Context: discovery only yields amps that answered a read-only status query on port 50001.
 // Dependencies: SwiftUI, HegelDiscovery, Core.
 import HegelRemoteCore
@@ -17,7 +17,7 @@ struct SetupView: View {
     @State private var found: [DiscoveredAmp] = []
     @State private var searching = false
     @State private var manualText = ""
-    @State private var manualModelID = AmpModel.h590.id
+    @State private var manualModelID: String? = nil
     @State private var manualName = ""
     @State private var manualError: String?
 
@@ -35,7 +35,7 @@ struct SetupView: View {
                     }
                     ForEach(found, id: \.host) { amp in
                         Button {
-                            save(AmpAddress(host: amp.host, port: amp.port, modelID: amp.model?.id ?? AmpModel.h590.id))
+                            save(AmpAddress(host: amp.host, port: amp.port, detected: amp.model))
                         } label: {
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(amp.model?.displayName ?? amp.name).font(.headline)
@@ -60,8 +60,9 @@ struct SetupView: View {
                         .textInputAutocapitalization(.never)
                         #endif
                     Picker("Model", selection: $manualModelID) {
+                        Text(SettingsStore.notSureModelLabel()).tag(String?.none)
                         ForEach(ModelCapabilities.all, id: \.modelID) { cap in
-                            Text(cap.pickerLabel).tag(cap.modelID)
+                            Text(cap.pickerLabel).tag(Optional(cap.modelID))
                         }
                     }
                     TextField("Name (optional, e.g. Living room)", text: $manualName)
@@ -73,7 +74,7 @@ struct SetupView: View {
                 } header: {
                     Text("Or enter the address")
                 } footer: {
-                    Text(ModelCapabilities.capabilities(for: manualModelID).notes)
+                    Text(ModelCapabilities.capabilities(for: manualModelID ?? AmpModel.h590.id).notes)
                 }
             }
             .formStyle(.grouped)
@@ -102,7 +103,7 @@ struct SetupView: View {
             manualError = "Enter an IP address or host name, optionally with :port."
             return
         }
-        address.modelID = manualModelID
+        address.setModel(manualModelID ?? AmpModel.h590.id, source: manualModelID == nil ? .assumed : .userChosen)
         let name = manualName.trimmingCharacters(in: .whitespaces)
         address.name = name.isEmpty ? nil : name
         save(address)

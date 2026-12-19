@@ -37,7 +37,7 @@ struct PlayPermit: ~Copyable, Sendable {
 
 /// Why the guard did not play, or why it latched.
 public enum PlayRefusal: String, Sendable, Codable, Equatable, CaseIterable {
-    case latched, unmeasured, unsafe, noStreamer, notOnStreamer, ampUnreachable, ampStarting, aboveCeiling
+    case latched, unmeasured, unsafe, noStreamer, modelAssumed, notOnStreamer, ampUnreachable, ampStarting, aboveCeiling
     case syncFailed, volumeMoved, rendererFailed, nothingToResume, neverPlaying, volumeUp, unmuted, settingsUnreadable
 
     public var message: String {
@@ -46,6 +46,7 @@ public enum PlayRefusal: String, Sendable, Codable, Equatable, CaseIterable {
         case .unmeasured: "Playing on the amp's streamer is experimental for this model; switch it on for this session first."
         case .unsafe: "Playing on this amp's streamer is not safe: it jumps to its own volume."
         case .noStreamer: "This amp model has no known streamer."
+        case .modelAssumed: "The amp model is not confirmed; choose it in Settings to play on its streamer."
         case .notOnStreamer: "The amp is not on its streamer input."
         case .ampUnreachable: "The amplifier did not answer in time; nothing was played."
         case .ampStarting: "The amp is starting; press Play again."
